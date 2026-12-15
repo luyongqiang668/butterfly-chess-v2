@@ -1,0 +1,17 @@
+{
+  "name": "butterfly-chess-v2",
+  "version": "2.0.0",
+  "description": "《蝴蝶棋 2.0》微信小游戏原生工程与 Web 可玩预览版",
+  "private": true,
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "build:minigame": "node scripts/build.mjs --target=minigame",
+    "build:web": "node scripts/build.mjs --target=web",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test tests/rules.test.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "^0.24.0",
+    "typescript": "^5.7.0"
+  }
+}

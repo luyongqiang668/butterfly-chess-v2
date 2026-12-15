@@ -1,0 +1,42 @@
+{
+  "description": "《蝴蝶棋 2.0》微信小游戏项目配置",
+  "packOptions": {
+    "ignore": [
+      { "type": "file", "value": ".eslintrc.js" },
+      { "type": "folder", "value": "docs" }
+    ]
+  },
+  "setting": {
+    "urlCheck": false,
+    "es6": true,
+    "enhance": true,
+    "postcss": false,
+    "minified": true,
+    "newFeature": true,
+    "coverView": true,
+    "autoAudits": false,
+    "showShadowRootInWxmlPanel": true,
+    "scopeDataCheck": false,
+    "checkInvalidKey": true,
+    "checkSiteMap": true,
+    "uploadWithSourceMap": false,
+    "compileHotReLoad": false,
+    "babelSetting": {
+      "ignore": [],
+      "disablePlugins": [],
+      "outputPath": ""
+    },
+    "bundle": false,
+    "useIsolateContext": true,
+    "useCompilerModule": true
+  },
+  "compileType": "game",
+  "libVersion": "3.5.0",
+  "appid": "touristappid",
+  "projectname": "butterfly-chess-v2",
+  "condition": {
+    "game": {
+      "list": []
+    }
+  }
+}

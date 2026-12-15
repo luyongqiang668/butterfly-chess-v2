@@ -1,0 +1,12 @@
+{
+  "app_version": "1.0.0",
+  "remote_phase": "V1_GROWTH_NO_AD",
+  "ad_enabled": false,
+  "daily_ad_limit": 15,
+  "ad_unit_ids": {
+    "SL_SETTLEMENT_ROULETTE": "adunit-butterfly-roulette-reserved",
+    "SL_IN_GAME_HINT": "adunit-butterfly-hint-reserved",
+    "SL_IN_GAME_UNDO": "adunit-butterfly-undo-reserved",
+    "SL_BOSS_SKIP_OR_REVIVE": "adunit-butterfly-boss-reserved"
+  }
+}

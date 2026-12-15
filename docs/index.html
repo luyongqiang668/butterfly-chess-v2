@@ -1,0 +1,322 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>蝴蝶棋 2.0 · 微信小游戏交互预览版</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%23E25B3B'/%3E%3Cpath d='M14 14 L50 14 L32 32 Z M14 50 L50 50 L32 32 Z' fill='%23FFF5E4'/%3E%3Ccircle cx='32' cy='32' r='6' fill='%23F4B400'/%3E%3C/svg%3E" />
+  <meta name="description" content="《蝴蝶棋 2.0》微信小游戏生产级落地方案：19点防误触凹槽棋盘、四套2.5D/3D商业化皮肤矩阵、AI对战、12关残局与PRD 5.1实时埋点监控。" />
+  <style>
+    :root {
+      --bg: #EFE7DB;
+      --surface: #FAF6F0;
+      --surface-2: #F2E9DC;
+      --border: rgba(112, 78, 46, 0.16);
+      --text: #3B2618;
+      --muted: #7C5F47;
+      --accent: #D95333;
+      --ok: #2B965E;
+      --gold: #C88A1E;
+    }
+
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      min-height: 100%;
+      background: radial-gradient(circle at 20% 10%, #F7F1E7 0%, #E7DCCB 100%);
+      color: var(--text);
+      font-family: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", -apple-system, BlinkMacSystemFont, sans-serif;
+    }
+
+    .shell {
+      display: flex;
+      justify-content: center;
+      align-items: flex-start;
+      flex-wrap: wrap;
+      gap: 24px;
+      padding: 18px 16px 28px;
+    }
+
+    .stage-wrap {
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      flex: 0 0 auto;
+    }
+
+    .game-stage {
+      width: min(390px, calc(100vw - 24px));
+      height: min(760px, calc(min(390px, calc(100vw - 24px)) * 1.95));
+      border-radius: 32px;
+      overflow: hidden;
+      background: #FBF5EC;
+      box-shadow:
+        0 20px 48px rgba(56, 33, 14, 0.22),
+        0 0 0 7px #2A201A,
+        0 0 0 9px rgba(255, 245, 232, 0.4);
+      position: relative;
+    }
+
+    #game-canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      touch-action: none;
+      cursor: pointer;
+    }
+
+    .inspector {
+      width: min(380px, calc(100vw - 24px));
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .panel {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 20px;
+      padding: 16px 18px;
+      box-shadow: 0 10px 26px rgba(68, 42, 20, 0.08);
+    }
+
+    .panel-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 10px;
+    }
+
+    h1 {
+      margin: 0;
+      font-size: 20px;
+      font-weight: 800;
+      letter-spacing: -0.01em;
+    }
+
+    h2 {
+      margin: 0;
+      font-size: 14px;
+      font-weight: 800;
+      color: var(--text);
+    }
+
+    .badge {
+      font-size: 12px;
+      font-weight: 700;
+      padding: 3px 10px;
+      border-radius: 99px;
+      background: rgba(43, 150, 94, 0.14);
+      color: var(--ok);
+    }
+
+    .desc {
+      margin: 0;
+      font-size: 13px;
+      line-height: 1.55;
+      color: var(--muted);
+    }
+
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(5, 1fr);
+      gap: 6px;
+      margin-top: 8px;
+    }
+
+    .kpi {
+      background: var(--surface-2);
+      border-radius: 12px;
+      padding: 8px 4px;
+      text-align: center;
+    }
+
+    .kpi strong {
+      display: block;
+      font-size: 18px;
+      font-weight: 800;
+      color: var(--accent);
+    }
+
+    .kpi span {
+      font-size: 11px;
+      color: var(--muted);
+    }
+
+    .qa-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+    }
+
+    .qa-btn {
+      border: 1px solid var(--border);
+      background: #FFFFFF;
+      color: var(--text);
+      font-size: 12px;
+      font-weight: 700;
+      padding: 9px 10px;
+      border-radius: 12px;
+      cursor: pointer;
+      transition: transform 0.12s ease, background 0.15s ease;
+    }
+
+    .qa-btn:hover {
+      background: var(--surface-2);
+    }
+
+    .qa-btn:active {
+      transform: translateY(1px);
+    }
+
+    .qa-btn.primary {
+      background: var(--accent);
+      color: #FFFFFF;
+      border-color: transparent;
+    }
+
+    .qa-btn.primary:hover {
+      background: #C44527;
+    }
+
+    .spec-list {
+      margin: 0;
+      padding-left: 16px;
+      font-size: 12px;
+      line-height: 1.65;
+      color: var(--muted);
+    }
+
+    .log-list {
+      max-height: 190px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 11px;
+    }
+
+    .log-item {
+      background: var(--surface-2);
+      border-radius: 8px;
+      padding: 6px 8px;
+      line-height: 1.4;
+      word-break: break-all;
+    }
+
+    .log-time {
+      color: var(--muted);
+      margin-right: 6px;
+    }
+
+    .log-tag {
+      color: var(--accent);
+      font-weight: 700;
+      margin-right: 6px;
+    }
+
+    .log-detail {
+      color: var(--text);
+    }
+
+    @media (max-width: 880px) {
+      .shell {
+        flex-direction: column;
+        padding: 8px;
+        gap: 14px;
+      }
+      .game-stage {
+        width: min(410px, calc(100vw - 16px));
+        height: min(760px, calc(100vh - 24px));
+        border-radius: 22px;
+        box-shadow: 0 12px 28px rgba(56, 33, 14, 0.18), 0 0 0 3px #2A201A;
+      }
+      .inspector {
+        width: min(410px, calc(100vw - 16px));
+        max-height: none;
+      }
+    }
+  </style>
+</head>
+<body>
+  <main class="shell">
+    <section class="stage-wrap" aria-label="蝴蝶棋 2.0 试玩画布">
+      <div class="game-stage">
+        <canvas id="game-canvas"></canvas>
+      </div>
+    </section>
+
+    <aside class="inspector" aria-label="研发与商业化监控面板">
+      <div class="panel">
+        <div class="panel-head">
+          <h1>蝴蝶棋 · V1.0 冲关版</h1>
+          <span class="badge" id="dev-fps">60 FPS</span>
+        </div>
+        <div style="margin-bottom:8px;">
+          <span class="badge" id="dev-phase-badge">V1.0 ad_enabled=false</span>
+        </div>
+        <p class="desc">
+          V1.0 推广期默认 <code>ad_enabled = false</code>（零强制广告、自动降级免费/微信分享）。完整实现 3 秒通关演出、30 关节点宝箱、金橘彩蛋与三层排行榜。
+        </p>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head">
+          <h2>PRD 5.1 实时数据埋点</h2>
+          <span style="font-size:11px;color:var(--muted)">自动持久化</span>
+        </div>
+        <div class="kpi-grid">
+          <div class="kpi"><strong id="kpi-game_start">0</strong><span>开局</span></div>
+          <div class="kpi"><strong id="kpi-ad_show">0</strong><span>广告</span></div>
+          <div class="kpi"><strong id="kpi-combo_jump">0</strong><span>连跳</span></div>
+          <div class="kpi"><strong id="kpi-skin_unlock">0</strong><span>解锁</span></div>
+          <div class="kpi"><strong id="kpi-game_end">0</strong><span>结算</span></div>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head">
+          <h2>V1.0 / V2.0 与冲关 QA 调试</h2>
+        </div>
+        <div class="qa-grid">
+          <button class="qa-btn primary" id="qa-open-puzzle" type="button">30 关地图（好友插旗）</button>
+          <button class="qa-btn" id="qa-open-lb" type="button">打开三层排行榜</button>
+          <button class="qa-btn" id="qa-toggle-ad" type="button">热切 V2.0 广告态</button>
+          <button class="qa-btn" id="qa-sim-ad-err" type="button">测无广告填充兜底</button>
+          <button class="qa-btn" id="qa-unlock-all" type="button">一键解锁 4 套皮肤</button>
+          <button class="qa-btn" id="qa-reset" type="button">重置本地存档</button>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head">
+          <h2>AdManager / 微信 API 实时日志</h2>
+        </div>
+        <div class="log-list" id="dev-log-list">
+          <div class="log-item"><span class="log-tag">V1.0</span><span class="log-detail">ad_enabled=false，所有广告槽位已降级为免费/微信分享…</span></div>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head">
+          <h2>同步落地规格验收</h2>
+        </div>
+        <ul class="spec-list">
+          <li><strong>AdManager 预留</strong>：4 大槽位 + 每日 15 次上限 + 失败自动发奖零卡死</li>
+          <li><strong>3 秒通关闭环</strong>：0.35s 顿帧 → 爆金币 → 红章/充能/指针 → 400ms 切关</li>
+          <li><strong>微信导入</strong>：微信开发者工具打开 <code>dist/minigame/</code></li>
+        </ul>
+      </div>
+    </aside>
+  </main>
+  <!-- INLINE_ASSETS_PLACEHOLDER -->
+  <script src="bundle.js"></script>
+</body>
+</html>

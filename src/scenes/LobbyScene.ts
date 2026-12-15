@@ -1,0 +1,440 @@
+import { DAILY_TASKS, getRankForRating, PASS_LEVELS } from '../config/commerce';
+import { getThemeById } from '../config/themes';
+import { AIDifficulty } from '../core/ai';
+import { PUZZLES } from '../core/puzzles';
+import {
+  drawCard,
+  drawPill,
+  drawTactileButton,
+  HitRegion,
+  pointInRect,
+  roundRectPath,
+} from '../render/UIPrimitives';
+import { GameLaunchConfig, Scene, SceneContext } from './SceneManager';
+
+export class LobbyScene implements Scene {
+  private ctx: SceneContext;
+  private hits: HitRegion[] = [];
+  private aiDifficulty: AIDifficulty = 'medium';
+
+  constructor(ctx: SceneContext) {
+    this.ctx = ctx;
+  }
+
+  update(_dt: number, _timeSec: number): void {}
+
+  render(c: CanvasRenderingContext2D, viewW: number, viewH: number, timeSec: number): void {
+    this.hits = [];
+    const profile = this.ctx.store.profile;
+    const theme = getThemeById(profile.selectedTheme);
+    const pal = theme.palette;
+    const rank = getRankForRating(profile.rating);
+
+    const bg = c.createLinearGradient(0, 0, 0, viewH);
+    bg.addColorStop(0, pal.pageBgTop);
+    bg.addColorStop(1, pal.pageBgBottom);
+    c.fillStyle = bg;
+    c.fillRect(0, 0, viewW, viewH);
+
+    c.save();
+    c.fillStyle = 'rgba(255, 255, 255, 0.25)';
+    c.beginPath();
+    c.arc(viewW * 0.14, 210, 140, 0, Math.PI * 2);
+    c.arc(viewW * 0.88, 280, 120, 0, Math.PI * 2);
+    c.fill();
+    c.restore();
+
+    // Top Profile & Resource Header
+    const topY = 40;
+    drawCard(c, 32, topY, 332, 86, 43, pal.cardBg, profile.activeAvatarFrame ? '#E6A11E' : 'rgba(130,90,50,0.16)', true);
+    c.save();
+    c.beginPath();
+    c.arc(76, topY + 43, 30, 0, Math.PI * 2);
+    c.fillStyle = rank.color;
+    c.fill();
+    if (profile.activeAvatarFrame) {
+      c.lineWidth = 4;
+      c.strokeStyle = '#FFD166';
+      c.stroke();
+    }
+    c.fillStyle = '#FFFDF8';
+    c.font = '800 28px "PingFang SC", sans-serif';
+    c.textAlign = 'center';
+    c.textBaseline = 'middle';
+    c.fillText(rank.badgeText, 76, topY + 44);
+
+    c.textAlign = 'left';
+    c.fillStyle = pal.textPrimary;
+    c.font = '800 23px "PingFang SC", sans-serif';
+    c.fillText(profile.activeTitle ? `${rank.name}·${profile.activeTitle}` : rank.name, 116, topY + 30);
+    c.fillStyle = pal.textSecondary;
+    c.font = '600 19px "PingFang SC", sans-serif';
+    c.fillText(`${profile.province}队 · 已通 ${profile.highestClearedLevel}/30 关`, 116, topY + 59);
+    c.restore();
+
+    // Coins pill
+    drawCard(c, 382, topY + 12, 184, 62, 31, pal.cardBg, 'rgba(217,155,38,0.28)', true);
+    c.save();
+    c.beginPath();
+    c.arc(414, topY + 43, 18, 0, Math.PI * 2);
+    c.fillStyle = '#F2B233';
+    c.fill();
+    c.fillStyle = '#FFF8DC';
+    c.font = '900 20px sans-serif';
+    c.textAlign = 'center';
+    c.textBaseline = 'middle';
+    c.fillText('¥', 414, topY + 44);
+    c.fillStyle = pal.textPrimary;
+    c.font = '800 24px "PingFang SC", sans-serif';
+    c.textAlign = 'left';
+    c.fillText(String(profile.coins), 442, topY + 44);
+    c.restore();
+
+    // Sound toggle
+    const soundRect = { x: 582, y: topY + 12, w: 62, h: 62 };
+    drawCard(c, soundRect.x, soundRect.y, soundRect.w, soundRect.h, 31, pal.cardBg, 'rgba(130,90,50,0.16)', true);
+    c.save();
+    c.fillStyle = profile.soundEnabled ? pal.accent : '#A59B92';
+    c.font = '800 22px "PingFang SC", sans-serif';
+    c.textAlign = 'center';
+    c.textBaseline = 'middle';
+    c.fillText(profile.soundEnabled ? '音' : '静', soundRect.x + 31, soundRect.y + 32);
+    c.restore();
+    this.hits.push({
+      id: 'toggle_sound',
+      rect: soundRect,
+      onTap: () => {
+        profile.soundEnabled = !profile.soundEnabled;
+        this.ctx.audio.enabled = profile.soundEnabled;
+        this.ctx.store.save();
+        if (profile.soundEnabled) this.ctx.audio.playTap();
+        this.ctx.showToast(profile.soundEnabled ? '音效已开启' : '已切换静音模式');
+      },
+    });
+
+    // Analytics shortcut
+    const dataRect = { x: 656, y: topY + 12, w: 62, h: 62 };
+    drawCard(c, dataRect.x, dataRect.y, dataRect.w, dataRect.h, 31, pal.cardBg, 'rgba(130,90,50,0.16)', true);
+    c.save();
+    c.fillStyle = pal.textPrimary;
+    c.font = '800 20px "PingFang SC", sans-serif';
+    c.textAlign = 'center';
+    c.textBaseline = 'middle';
+    c.fillText('数', dataRect.x + 31, dataRect.y + 32);
+    c.restore();
+    this.hits.push({
+      id: 'open_analytics_top',
+      rect: dataRect,
+      onTap: () => {
+        this.ctx.audio.playTap();
+        this.ctx.navigate('analytics');
+      },
+    });
+
+    // Brand Title + Version Strategy Tag
+    const titleY = 182;
+    c.save();
+    c.textAlign = 'center';
+    c.fillStyle = pal.textPrimary;
+    c.font = '900 54px "PingFang SC", "Hiragino Sans GB", sans-serif';
+    c.fillText('蝴蝶棋 2.0', viewW / 2, titleY);
+    c.fillStyle = pal.textSecondary;
+    c.font = '600 21px "PingFang SC", sans-serif';
+    const phaseTag = this.ctx.adManager.isAdEnabled()
+      ? 'V2.0 广告变现态 · 19点沙漏爽快连跳'
+      : 'V1.0 零广告纯净增长版 · 30关冲关与三层榜';
+    c.fillText(phaseTag, viewW / 2, titleY + 38);
+    c.restore();
+
+    // Active Skin Showcase Hero Card
+    const heroY = 242;
+    const heroH = 264;
+    drawCard(c, 36, heroY, viewW - 72, heroH, 34, pal.cardBg, 'rgba(140, 96, 54, 0.18)', true);
+
+    const stripX = 56;
+    const stripY = heroY + 18;
+    const stripW = viewW - 112;
+    const stripH = 154;
+    const stripGrad = c.createLinearGradient(stripX, stripY, stripX, stripY + stripH);
+    stripGrad.addColorStop(0, pal.boardSurfaceTop);
+    stripGrad.addColorStop(1, pal.boardSurfaceBottom);
+    c.save();
+    roundRectPath(c, stripX, stripY, stripW, stripH, 24);
+    c.fillStyle = stripGrad;
+    c.fill();
+    c.strokeStyle = pal.boardFrameOuter;
+    c.lineWidth = 4;
+    c.stroke();
+
+    c.strokeStyle = pal.grooveOuter;
+    c.globalAlpha = 0.28;
+    c.lineWidth = 4;
+    c.beginPath();
+    c.moveTo(stripX + 90, stripY + 32);
+    c.lineTo(stripX + stripW - 90, stripY + stripH - 32);
+    c.moveTo(stripX + 90, stripY + stripH - 32);
+    c.lineTo(stripX + stripW - 90, stripY + 32);
+    c.stroke();
+    c.restore();
+
+    const bob = Math.sin(timeSec * 2.4) * 5;
+    const topImg = this.ctx.assets.get(theme.topAssetKey);
+    const botImg = this.ctx.assets.get(theme.bottomAssetKey);
+    const tokSize = 108;
+
+    if (topImg) {
+      c.save();
+      c.shadowColor = 'rgba(40,20,10,0.28)';
+      c.shadowBlur = 14;
+      c.shadowOffsetY = 8;
+      c.drawImage(
+        topImg as unknown as CanvasImageSource,
+        viewW / 2 - 188 - tokSize / 2,
+        stripY + 77 - tokSize / 2 + bob,
+        tokSize,
+        tokSize
+      );
+      c.restore();
+    }
+    if (botImg) {
+      c.save();
+      c.shadowColor = 'rgba(40,20,10,0.28)';
+      c.shadowBlur = 14;
+      c.shadowOffsetY = 8;
+      c.drawImage(
+        botImg as unknown as CanvasImageSource,
+        viewW / 2 + 188 - tokSize / 2,
+        stripY + 77 - tokSize / 2 - bob,
+        tokSize,
+        tokSize
+      );
+      c.restore();
+    }
+
+    c.save();
+    c.beginPath();
+    c.arc(viewW / 2, stripY + 77, 32, 0, Math.PI * 2);
+    c.fillStyle = pal.hubRing;
+    c.fill();
+    c.fillStyle = '#FFFDF5';
+    c.font = '900 26px "PingFang SC", sans-serif';
+    c.textAlign = 'center';
+    c.textBaseline = 'middle';
+    c.fillText('VS', viewW / 2, stripY + 78);
+    c.restore();
+
+    c.save();
+    c.textAlign = 'left';
+    c.fillStyle = pal.textPrimary;
+    c.font = '800 25px "PingFang SC", sans-serif';
+    c.fillText(`当前皮肤：${theme.name}`, 60, heroY + 206);
+    c.fillStyle = pal.textSecondary;
+    c.font = '600 19px "PingFang SC", sans-serif';
+    c.fillText(`${theme.topName} vs ${theme.bottomName} · 充能 ${profile.skinChargePercent}%`, 60, heroY + 238);
+    c.restore();
+
+    const switchPillRect = { x: viewW - 196, y: heroY + 196, w: 138, h: 48 };
+    drawPill(c, switchPillRect.x, switchPillRect.y, switchPillRect.w, switchPillRect.h, '更换皮肤', pal.accent, '#FFFFFF', 21);
+    this.hits.push({
+      id: 'hero_shop',
+      rect: { x: 36, y: heroY, w: viewW - 72, h: heroH },
+      onTap: () => {
+        this.ctx.audio.playTap();
+        this.ctx.navigate('shop');
+      },
+    });
+
+    // Primary CTA: 30关冲关模式 (PVE Core Highlight!)
+    const modesY = heroY + heroH + 26;
+    const totalStars = this.ctx.store.getTotalPuzzleStars();
+    const maxStars = PUZZLES.length * 3;
+    const nextLv = Math.min(30, profile.highestClearedLevel + 1);
+    const campaignRect = drawTactileButton(
+      c,
+      40,
+      modesY,
+      viewW - 80,
+      118,
+      `冲关模式 · 第 ${nextLv} 关`,
+      {
+        bgTop: '#EF6D45',
+        bgBottom: '#D64827',
+        lipColor: '#9E3017',
+        textColor: '#FFFFFF',
+        fontSize: 35,
+        radius: 30,
+        subText: `30 关连跳冲关 · 6 大节点宝箱 · 已获 ${totalStars}/${maxStars}★`,
+      }
+    );
+    this.hits.push({
+      id: 'mode_campaign_hero',
+      rect: campaignRect,
+      onTap: () => {
+        this.ctx.audio.playTap();
+        this.ctx.navigate('puzzles');
+      },
+    });
+
+    // Secondary row: 1v1 排位赛 + AI 人机对战
+    const row2Y = modesY + 140;
+    const halfW = (viewW - 102) / 2;
+    const diffLabel = this.aiDifficulty === 'easy' ? '入门' : this.aiDifficulty === 'medium' ? '进阶' : '棋圣';
+
+    const rankedRect = drawTactileButton(c, 40, row2Y, halfW, 112, '1v1 段位排位', {
+      bgTop: '#F0A235',
+      bgBottom: '#D68218',
+      lipColor: '#9E5D0B',
+      textColor: '#FFFFFF',
+      fontSize: 29,
+      radius: 26,
+      subText: `${rank.name} · 积分 ${profile.rating}`,
+    });
+    this.hits.push({
+      id: 'mode_ranked',
+      rect: rankedRect,
+      onTap: () => {
+        this.ctx.audio.playTap();
+        this.ctx.navigate('game', { mode: 'ranked', difficulty: 'medium' } as GameLaunchConfig);
+      },
+    });
+
+    const aiRect = drawTactileButton(c, 62 + halfW, row2Y, halfW, 112, 'AI 人机对战', {
+      bgTop: '#3DB87A',
+      bgBottom: '#27955D',
+      lipColor: '#1B6E43',
+      textColor: '#FFFFFF',
+      fontSize: 29,
+      radius: 26,
+      subText: `难度：${diffLabel}（下方切换）`,
+    });
+    this.hits.push({
+      id: 'mode_ai',
+      rect: aiRect,
+      onTap: () => {
+        this.ctx.audio.playTap();
+        this.ctx.navigate('game', { mode: 'ai', difficulty: this.aiDifficulty } as GameLaunchConfig);
+      },
+    });
+
+    // Difficulty switcher & Local 2P bar
+    const diffY = row2Y + 126;
+    const localMiniRect = { x: 40, y: diffY, w: halfW, h: 44 };
+    drawPill(c, localMiniRect.x, localMiniRect.y, localMiniRect.w, localMiniRect.h, '好友同屏面对面 (2P)', 'rgba(47, 117, 188, 0.16)', '#26619F', 20);
+    this.hits.push({
+      id: 'mode_local2p',
+      rect: localMiniRect,
+      onTap: () => {
+        this.ctx.audio.playTap();
+        this.ctx.navigate('game', { mode: 'local2p' } as GameLaunchConfig);
+      },
+    });
+
+    const diffs: { id: AIDifficulty; label: string }[] = [
+      { id: 'easy', label: '入门' },
+      { id: 'medium', label: '进阶' },
+      { id: 'hard', label: '棋圣' },
+    ];
+    const pillW = (halfW - 16) / 3;
+    diffs.forEach((d, idx) => {
+      const px = 62 + halfW + idx * (pillW + 8);
+      const active = this.aiDifficulty === d.id;
+      drawPill(
+        c,
+        px,
+        diffY,
+        pillW,
+        44,
+        d.label,
+        active ? '#2E9D64' : 'rgba(130, 95, 62, 0.14)',
+        active ? '#FFFFFF' : pal.textSecondary,
+        20
+      );
+      this.hits.push({
+        id: `diff_${d.id}`,
+        rect: { x: px, y: diffY, w: pillW, h: 44 },
+        onTap: () => {
+          this.ctx.audio.playTap();
+          this.aiDifficulty = d.id;
+        },
+      });
+    });
+
+    // Row 3: 三层排行榜入口 Banner
+    const lbY = diffY + 62;
+    const lbRect = drawTactileButton(c, 40, lbY, viewW - 80, 96, '三层排行榜 · 好友 / 省份 / 30人周赛', {
+      bgTop: '#4A96DF',
+      bgBottom: '#2F75BC',
+      lipColor: '#1E5289',
+      textColor: '#FFFFFF',
+      fontSize: 27,
+      radius: 24,
+      subText: `已为 ${profile.province}队 贡献 +${profile.provinceTodayCount} 关 · 本周冲关 ${profile.weeklyClears} 关`,
+    });
+    this.hits.push({
+      id: 'mode_leaderboard',
+      rect: lbRect,
+      onTap: () => {
+        this.ctx.audio.playTap();
+        this.ctx.navigate('leaderboard');
+      },
+    });
+
+    // Bottom Commercial Dock (3 cards: 皮肤商城 / 签到与战令 / 埋点面板)
+    const dockH = 122;
+    const dockY = Math.max(lbY + 116, viewH - dockH - 28);
+    const dockW = (viewW - 96) / 3;
+
+    const hasCheckInDot =
+      !profile.checkedInToday ||
+      DAILY_TASKS.some((t) => (profile.taskProgress[t.id] ?? 0) >= t.target && !profile.taskClaimed[t.id]) ||
+      PASS_LEVELS.some((p) => profile.passXp >= p.xpRequired && !profile.passClaimed.includes(p.level));
+
+    const dockItems: { id: 'shop' | 'checkin' | 'analytics'; title: string; sub: string; badge?: string; dot?: boolean }[] = [
+      { id: 'shop', title: '皮肤商城', sub: `${profile.unlockedThemes.length}/4 套主题`, badge: '4套皮肤' },
+      { id: 'checkin', title: '签到与战令', sub: `战令 Lv.${this.ctx.store.getPassLevel()}`, dot: hasCheckInDot },
+      { id: 'analytics', title: '埋点与开关', sub: this.ctx.adManager.isAdEnabled() ? 'V2.0 广告态' : 'V1.0 零广告', badge: 'PRD 5.1' },
+    ];
+
+    dockItems.forEach((item, idx) => {
+      const dx = 36 + idx * (dockW + 12);
+      drawCard(c, dx, dockY, dockW, dockH, 24, pal.cardBg, 'rgba(130, 95, 62, 0.18)', true);
+
+      c.save();
+      c.textAlign = 'center';
+      c.fillStyle = pal.textPrimary;
+      c.font = '800 25px "PingFang SC", sans-serif';
+      c.fillText(item.title, dx + dockW / 2, dockY + 52);
+      c.fillStyle = pal.textSecondary;
+      c.font = '600 18px "PingFang SC", sans-serif';
+      c.fillText(item.sub, dx + dockW / 2, dockY + 88);
+
+      if (item.dot) {
+        c.beginPath();
+        c.arc(dx + dockW - 22, dockY + 22, 10, 0, Math.PI * 2);
+        c.fillStyle = '#E63946';
+        c.fill();
+      } else if (item.badge) {
+        drawPill(c, dx + dockW / 2 - 48, dockY + 10, 96, 26, item.badge, 'rgba(226, 91, 59, 0.14)', pal.accent, 15);
+      }
+      c.restore();
+
+      this.hits.push({
+        id: `dock_${item.id}`,
+        rect: { x: dx, y: dockY, w: dockW, h: dockH },
+        onTap: () => {
+          this.ctx.audio.playTap();
+          this.ctx.navigate(item.id);
+        },
+      });
+    });
+  }
+
+  onPointerDown(x: number, y: number): void {
+    for (let i = this.hits.length - 1; i >= 0; i--) {
+      if (pointInRect(x, y, this.hits[i].rect)) {
+        this.hits[i].onTap();
+        return;
+      }
+    }
+  }
+}

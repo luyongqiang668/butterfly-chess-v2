@@ -1,0 +1,53 @@
+{
+  "version_strategy": {
+    "current_phase": "V1_GROWTH_NO_AD",
+    "ad_enabled": false,
+    "daily_ad_limit": 15,
+    "fallback_action_in_v1": "wechat_share_or_free"
+  },
+  "ad_slots_reserved": {
+    "SL_SETTLEMENT_ROULETTE": { "type": "rewarded_video", "v1_mode": "free_spin_or_share" },
+    "SL_IN_GAME_HINT": { "type": "rewarded_video", "v1_mode": "wechat_share_unlock" },
+    "SL_IN_GAME_UNDO": { "type": "rewarded_video", "v1_mode": "wechat_share_unlock" },
+    "SL_BOSS_SKIP_OR_REVIVE": { "type": "rewarded_video", "v1_mode": "wechat_share_unlock" }
+  },
+  "victory_juice_sequence": {
+    "phase_1_finishing_blow": {
+      "slow_motion_scale": 0.3,
+      "slow_motion_duration_ms": 350,
+      "screen_shake_intensity": 12,
+      "haptic_pattern": ["heavy", "delay_80ms", "heavy"],
+      "surviving_pieces_to_coins": {
+        "enabled": true,
+        "interval_ms": 120,
+        "pitch_step_up": 0.15
+      }
+    },
+    "phase_2_settlement_pop": {
+      "dynamic_titles": [
+        { "condition": "max_combo >= 3", "badge": "一穿三·横扫千军", "color": "#FF4D4F" },
+        { "condition": "player_lost == 0", "badge": "无伤完胜·降维打击", "color": "#FAAD14" },
+        { "condition": "player_left == 1", "badge": "绝境翻盘·残局之王", "color": "#722ED1" },
+        { "condition": "duration_sec <= 12", "badge": "闪电快攻·手速惊人", "color": "#13C2C2" },
+        { "condition": "default", "badge": "漂亮绝杀·步步为营", "color": "#52C41A" }
+      ],
+      "skin_fill_increment_percent": 12,
+      "skin_fill_animation_ms": 600,
+      "roulette_multipliers": [2, 3, 5, 3, 2]
+    },
+    "phase_3_seamless_next_level": {
+      "skip_lobby_transition": true,
+      "piece_drop_in_duration_ms": 400,
+      "piece_drop_stagger_ms": 25
+    }
+  },
+  "single_level_rewards": {
+    "star_coin_bonus": { "1_star": 0.0, "2_star": 0.2, "3_star": 0.5 },
+    "win_streak_bonus": [0.0, 0.1, 0.2, 0.3, 0.5],
+    "golden_piece_egg": {
+      "spawn_chance": 0.4,
+      "trigger_condition": "jump_capture",
+      "reward_type": "undo_shard_or_100_coins"
+    }
+  }
+}
