@@ -23,44 +23,52 @@ export interface BoardEdge {
 
 export const BOARD_BOX_WIDTH = 750;
 export const BOARD_BOX_HEIGHT = 820;
-export const TOKEN_DIAMETER_RPX = 76; // 38px at 375px logical screen width (PRD: 36-38px)
-export const HITBOX_RADIUS_RPX = 48; // 96rpx diameter = 48px hitbox (PRD: >= 44px)
+export const SOCKET_RADIUS_RPX = 43; // 86rpx carved concave socket diameter
+export const HUB_SOCKET_RADIUS_RPX = 47; // 94rpx grand center hub socket
+export const TOKEN_DIAMETER_RPX = 72; // 72rpx piece sits cleanly INSIDE the 86rpx carved socket!
+export const HITBOX_RADIUS_RPX = 48; // 96rpx diameter = 48px hitbox on 375px screen (>= 44px)
 export const CENTER_HUB_ID = 9;
 
 /**
- * 19-point Gulugufe (Mozambique Butterfly Chess) topology.
- * Row 2 & Row 4 (nearest to center hub) are widened +18.8% horizontally
- * vs strict linear triangle interpolation to prevent mobile mistouch (PRD 2.2).
+ * 19-point Gulugufe (Butterfly Chess) topology with STRICT mathematical collinearity:
+ * Every radiating spine passes through Center Hub (375, 410) at an exact slope dx/dy = 7/8 (0.875),
+ * guaranteeing ruler-straight lines with 0.000° bend while keeping throat horizontal spacing
+ * at 112 rpx (zero overlap even with 86 rpx carved recessed wooden sockets).
+ *
+ * Vertical distances from hub (y = 410):
+ * - Row 2 / Row 4 (throat): dy = ±128 -> dx = ±112  (x = 263, 375, 487; y = 282 / 538)
+ * - Row 1 / Row 5 (middle): dy = ±232 -> dx = ±203  (x = 172, 375, 578; y = 178 / 642)
+ * - Row 0 / Row 6 (outer):  dy = ±336 -> dx = ±294  (x =  81, 375, 669; y =  74 / 746)
  */
 export const NODES: readonly NodeCoord[] = [
   // Top Triangle (Attacker / Player 2 initial camp)
-  { id: 0, x: 89, y: 66, row: 0, col: 0, zone: 'top' },
-  { id: 1, x: 375, y: 66, row: 0, col: 1, zone: 'top' },
-  { id: 2, x: 661, y: 66, row: 0, col: 2, zone: 'top' },
+  { id: 0, x: 81, y: 74, row: 0, col: 0, zone: 'top' },
+  { id: 1, x: 375, y: 74, row: 0, col: 1, zone: 'top' },
+  { id: 2, x: 669, y: 74, row: 0, col: 2, zone: 'top' },
 
-  { id: 3, x: 175, y: 184, row: 1, col: 0, zone: 'top' },
-  { id: 4, x: 375, y: 184, row: 1, col: 1, zone: 'top' },
-  { id: 5, x: 575, y: 184, row: 1, col: 2, zone: 'top' },
+  { id: 3, x: 172, y: 178, row: 1, col: 0, zone: 'top' },
+  { id: 4, x: 375, y: 178, row: 1, col: 1, zone: 'top' },
+  { id: 5, x: 578, y: 178, row: 1, col: 2, zone: 'top' },
 
-  { id: 6, x: 261, y: 300, row: 2, col: 0, zone: 'top' },
-  { id: 7, x: 375, y: 300, row: 2, col: 1, zone: 'top' },
-  { id: 8, x: 489, y: 300, row: 2, col: 2, zone: 'top' },
+  { id: 6, x: 263, y: 282, row: 2, col: 0, zone: 'top' },
+  { id: 7, x: 375, y: 282, row: 2, col: 1, zone: 'top' },
+  { id: 8, x: 487, y: 282, row: 2, col: 2, zone: 'top' },
 
   // Center Hub (Strategic Throat)
   { id: 9, x: 375, y: 410, row: 3, col: 1, zone: 'hub' },
 
   // Bottom Triangle (Defender / Player 1 initial camp)
-  { id: 10, x: 261, y: 520, row: 4, col: 0, zone: 'bottom' },
-  { id: 11, x: 375, y: 520, row: 4, col: 1, zone: 'bottom' },
-  { id: 12, x: 489, y: 520, row: 4, col: 2, zone: 'bottom' },
+  { id: 10, x: 263, y: 538, row: 4, col: 0, zone: 'bottom' },
+  { id: 11, x: 375, y: 538, row: 4, col: 1, zone: 'bottom' },
+  { id: 12, x: 487, y: 538, row: 4, col: 2, zone: 'bottom' },
 
-  { id: 13, x: 175, y: 636, row: 5, col: 0, zone: 'bottom' },
-  { id: 14, x: 375, y: 636, row: 5, col: 1, zone: 'bottom' },
-  { id: 15, x: 575, y: 636, row: 5, col: 2, zone: 'bottom' },
+  { id: 13, x: 172, y: 642, row: 5, col: 0, zone: 'bottom' },
+  { id: 14, x: 375, y: 642, row: 5, col: 1, zone: 'bottom' },
+  { id: 15, x: 578, y: 642, row: 5, col: 2, zone: 'bottom' },
 
-  { id: 16, x: 89, y: 754, row: 6, col: 0, zone: 'bottom' },
-  { id: 17, x: 375, y: 754, row: 6, col: 1, zone: 'bottom' },
-  { id: 18, x: 661, y: 754, row: 6, col: 2, zone: 'bottom' },
+  { id: 16, x: 81, y: 746, row: 6, col: 0, zone: 'bottom' },
+  { id: 17, x: 375, y: 746, row: 6, col: 1, zone: 'bottom' },
+  { id: 18, x: 669, y: 746, row: 6, col: 2, zone: 'bottom' },
 ];
 
 /**
@@ -81,6 +89,8 @@ export const LINES: readonly (readonly number[])[] = [
   [1, 4, 7, 9, 11, 14, 17], // Center vertical spine
   [2, 5, 8, 9, 10, 13, 16], // Top-right wing edge -> Center -> Bottom-left wing edge
 ];
+
+export const OUTER_LINE_INDICES = new Set<number>([0, 5, 6, 8]);
 
 const OUTER_EDGE_KEYS = new Set<string>([
   '0-1', '1-2',

@@ -4,9 +4,12 @@ import {
   BOARD_BOX_HEIGHT,
   BOARD_BOX_WIDTH,
   CENTER_HUB_ID,
-  EDGES,
+  HUB_SOCKET_RADIUS_RPX,
+  LINES,
   NODES,
+  OUTER_LINE_INDICES,
   Player,
+  SOCKET_RADIUS_RPX,
   TOKEN_DIAMETER_RPX,
 } from '../core/topology';
 import { AssetLoader } from '../systems/AssetLoader';
@@ -60,8 +63,8 @@ export interface BoardRenderParams {
   flight: PieceFlightAnim | null;
   drag: DragState | null;
   showNodeIds?: boolean;
-  goldenEggNode?: number; // PRD 3.1 Golden Piece Easter Egg
-  sweptNodes?: Set<number>; // PRD 2.1 surviving pieces already exploded into coins
+  goldenEggNode?: number;
+  sweptNodes?: Set<number>;
   finishingSpotlight?: { x: number; y: number; dimAlpha: number } | null;
   scatterPieces?: ScatterPieceAnim[];
   dropInPieces?: DropInPieceAnim[];
@@ -80,10 +83,8 @@ export class BoardRenderer {
     this.drawInteractiveHighlights(ctx, p.selectedNode, p.legalMoves, p.theme, p.timeSec, p.drag);
     this.drawPieces(ctx, p);
 
-    // Phase 1 Hit-Stop Spotlight (PRD 2.1: 背景压暗 30%，聚光灯锁定绝杀棋子)
     if (p.finishingSpotlight) {
       this.drawFinishingSpotlight(ctx, p.finishingSpotlight);
-      // Redraw flying finishing piece above dim overlay for crisp hero pop!
       if (p.flight) {
         this.drawFlyingPiece(ctx, p.flight, p.theme, p.assets, p.timeSec);
       }
@@ -101,99 +102,124 @@ export class BoardRenderer {
     grad.addColorStop(0, 'rgba(255, 232, 160, 0.14)');
     grad.addColorStop(0.45, `rgba(12, 6, 2, ${spot.dimAlpha * 0.5})`);
     grad.addColorStop(1, `rgba(12, 6, 2, ${spot.dimAlpha})`);
-    roundRectPath(ctx, 24, 8, BOARD_BOX_WIDTH - 48, BOARD_BOX_HEIGHT - 16, 44);
+    roundRectPath(ctx, 18, 6, BOARD_BOX_WIDTH - 36, BOARD_BOX_HEIGHT - 12, 44);
     ctx.fillStyle = grad;
     ctx.fill();
     ctx.restore();
   }
 
+  /**
+   * Handcrafted multi-bevel hardwood / lacquer / porcelain board platter.
+   */
   private drawBoardPlatter(ctx: CanvasRenderingContext2D, theme: SkinTheme): void {
-    const padX = 24;
-    const padY = 8;
+    const padX = 18;
+    const padY = 6;
     const w = BOARD_BOX_WIDTH - padX * 2;
     const h = BOARD_BOX_HEIGHT - padY * 2;
     const pal = theme.palette;
 
+    // Deep tabletop ambient drop shadow
     ctx.save();
-    ctx.shadowColor = 'rgba(42, 22, 10, 0.24)';
-    ctx.shadowBlur = 28;
-    ctx.shadowOffsetY = 12;
+    ctx.shadowColor = 'rgba(34, 18, 8, 0.30)';
+    ctx.shadowBlur = 32;
+    ctx.shadowOffsetY = 14;
     roundRectPath(ctx, padX, padY, w, h, 44);
     ctx.fillStyle = pal.boardFrameOuter;
     ctx.fill();
     ctx.restore();
 
+    // Outer milled frame with directional top-left sheen to bottom-right depth
+    const frameGrad = ctx.createLinearGradient(padX, padY, padX + w, padY + h);
+    frameGrad.addColorStop(0, pal.boardFrameOuter);
+    frameGrad.addColorStop(0.5, pal.boardFrameOuter);
+    frameGrad.addColorStop(1, theme.id === 'dessert' ? '#C98A99' : theme.id === 'guochao' ? '#8C6223' : '#7D542E');
     roundRectPath(ctx, padX, padY, w, h, 44);
-    ctx.fillStyle = pal.boardFrameOuter;
+    ctx.fillStyle = frameGrad;
     ctx.fill();
 
-    roundRectPath(ctx, padX + 8, padY + 8, w - 16, h - 16, 38);
+    // Subtle specular top-left rim bevel on outer frame
+    ctx.save();
+    roundRectPath(ctx, padX + 1.5, padY + 1.5, w - 3, h - 3, 43);
+    ctx.strokeStyle = 'rgba(255, 250, 240, 0.42)';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.restore();
+
+    // Inner step bezel (inlaid lip)
+    roundRectPath(ctx, padX + 9, padY + 9, w - 18, h - 18, 37);
     ctx.fillStyle = pal.boardFrameInner;
     ctx.fill();
 
-    const surfX = padX + 13;
-    const surfY = padY + 13;
-    const surfW = w - 26;
-    const surfH = h - 26;
-    const grad = ctx.createLinearGradient(surfX, surfY, surfX, surfY + surfH);
+    // Main recessed playfield slab
+    const surfX = padX + 14;
+    const surfY = padY + 14;
+    const surfW = w - 28;
+    const surfH = h - 28;
+    const grad = ctx.createLinearGradient(surfX, surfY, surfX + surfW * 0.35, surfY + surfH);
     grad.addColorStop(0, pal.boardSurfaceTop);
     grad.addColorStop(1, pal.boardSurfaceBottom);
-    roundRectPath(ctx, surfX, surfY, surfW, surfH, 34);
+    roundRectPath(ctx, surfX, surfY, surfW, surfH, 33);
     ctx.fillStyle = grad;
     ctx.fill();
 
     ctx.save();
-    roundRectPath(ctx, surfX, surfY, surfW, surfH, 34);
+    roundRectPath(ctx, surfX, surfY, surfW, surfH, 33);
     ctx.clip();
 
+    // Subtle artisanal wood / ceramic grain
     ctx.strokeStyle = pal.woodGrainColor;
-    ctx.lineWidth = 2;
-    for (let i = 0; i < 24; i++) {
-      const y = surfY + 18 + i * 33;
+    ctx.lineWidth = 1.8;
+    for (let i = 0; i < 26; i++) {
+      const y = surfY + 14 + i * 31;
       ctx.beginPath();
       ctx.moveTo(surfX, y);
       ctx.bezierCurveTo(
-        surfX + surfW * 0.33,
-        y + ((i % 3) - 1) * 5,
-        surfX + surfW * 0.66,
-        y - ((i % 3) - 1) * 5,
+        surfX + surfW * 0.32,
+        y + ((i % 3) - 1) * 4,
+        surfX + surfW * 0.68,
+        y - ((i % 3) - 1) * 4,
         surfX + surfW,
         y
       );
       ctx.stroke();
     }
 
+    // Soft studio radial illumination
     const radial = ctx.createRadialGradient(
-      BOARD_BOX_WIDTH / 2,
-      BOARD_BOX_HEIGHT / 2,
+      BOARD_BOX_WIDTH * 0.44,
+      BOARD_BOX_HEIGHT * 0.36,
       30,
       BOARD_BOX_WIDTH / 2,
       BOARD_BOX_HEIGHT / 2,
-      440
+      460
     );
-    radial.addColorStop(0, 'rgba(255, 252, 240, 0.16)');
-    radial.addColorStop(1, 'rgba(30, 15, 5, 0.12)');
+    radial.addColorStop(0, 'rgba(255, 253, 245, 0.22)');
+    radial.addColorStop(0.68, 'rgba(255, 253, 245, 0.0)');
+    radial.addColorStop(1, 'rgba(32, 16, 6, 0.16)');
     ctx.fillStyle = radial;
     ctx.fillRect(surfX, surfY, surfW, surfH);
 
+    // Strictly symmetrical hourglass butterfly inlay tint (exact straight outer edges!)
     ctx.save();
-    ctx.fillStyle = theme.id === 'guochao' ? 'rgba(244, 196, 78, 0.055)' : 'rgba(130, 88, 48, 0.045)';
+    ctx.fillStyle = theme.id === 'guochao' ? 'rgba(244, 196, 78, 0.065)' : 'rgba(120, 78, 38, 0.05)';
     ctx.beginPath();
     ctx.moveTo(NODES[0].x, NODES[0].y);
     ctx.lineTo(NODES[2].x, NODES[2].y);
-    ctx.lineTo(NODES[8].x, NODES[8].y);
     ctx.lineTo(NODES[9].x, NODES[9].y);
-    ctx.lineTo(NODES[12].x, NODES[12].y);
     ctx.lineTo(NODES[18].x, NODES[18].y);
     ctx.lineTo(NODES[16].x, NODES[16].y);
-    ctx.lineTo(NODES[10].x, NODES[10].y);
     ctx.lineTo(NODES[9].x, NODES[9].y);
-    ctx.lineTo(NODES[6].x, NODES[6].y);
     ctx.closePath();
     ctx.fill();
     ctx.restore();
 
     this.drawThemeCornerMotifs(ctx, theme, surfX, surfY, surfW, surfH);
+
+    // Subtle inner rim shadow around recessed playfield
+    ctx.strokeStyle = 'rgba(42, 22, 8, 0.18)';
+    ctx.lineWidth = 4;
+    roundRectPath(ctx, surfX + 1, surfY + 1, surfW - 2, surfH - 2, 32);
+    ctx.stroke();
 
     ctx.restore();
   }
@@ -237,20 +263,20 @@ export class BoardRenderer {
         ctx.translate(lx, ly);
         ctx.rotate(rot);
         ctx.beginPath();
-        ctx.ellipse(0, 0, 26, 11, 0, 0, Math.PI * 2);
+        ctx.ellipse(0, 0, 24, 10, 0, 0, Math.PI * 2);
         ctx.fill();
         ctx.restore();
       };
-      drawLeaf(x + 48, y + h * 0.5 - 22, -0.5);
-      drawLeaf(x + 48, y + h * 0.5 + 22, 0.5);
-      drawLeaf(x + w - 48, y + h * 0.5 - 22, 0.5);
-      drawLeaf(x + w - 48, y + h * 0.5 + 22, -0.5);
+      drawLeaf(x + 42, y + h * 0.5 - 22, -0.5);
+      drawLeaf(x + 42, y + h * 0.5 + 22, 0.5);
+      drawLeaf(x + w - 42, y + h * 0.5 - 22, 0.5);
+      drawLeaf(x + w - 42, y + h * 0.5 + 22, -0.5);
     } else if (theme.id === 'dessert') {
       ctx.fillStyle = 'rgba(234, 122, 150, 0.14)';
-      for (const side of [x + 48, x + w - 48]) {
-        for (const dy of [-52, 0, 52]) {
+      for (const side of [x + 42, x + w - 42]) {
+        for (const dy of [-50, 0, 50]) {
           ctx.beginPath();
-          ctx.arc(side, y + h * 0.5 + dy, 7, 0, Math.PI * 2);
+          ctx.arc(side, y + h * 0.5 + dy, 6.5, 0, Math.PI * 2);
           ctx.fill();
         }
       }
@@ -258,77 +284,157 @@ export class BoardRenderer {
     ctx.restore();
   }
 
+  /**
+   * Draw all 9 strictly collinear tracks as single continuous CNC-carved recessed grooves
+   * (zero bends, zero segment joint artifacts, 3-layer carved bevel + deep trench + inner shadow).
+   */
   private drawGrooveTracks(ctx: CanvasRenderingContext2D, theme: SkinTheme): void {
     const pal = theme.palette;
     ctx.save();
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
 
-    for (const e of EDGES) {
-      const a = NODES[e.a];
-      const b = NODES[e.b];
+    // Layer 1: Bottom-right sunlit beveled lip along each carved channel
+    LINES.forEach((line, idx) => {
+      const a = NODES[line[0]];
+      const b = NODES[line[line.length - 1]];
+      const isOuter = OUTER_LINE_INDICES.has(idx);
       ctx.beginPath();
-      ctx.moveTo(a.x, a.y + 2);
-      ctx.lineTo(b.x, b.y + 2);
+      ctx.moveTo(a.x + 1.4, a.y + 2.4);
+      ctx.lineTo(b.x + 1.4, b.y + 2.4);
       ctx.strokeStyle = pal.grooveHighlight;
-      ctx.lineWidth = e.isOuter ? 11 : 7;
+      ctx.lineWidth = isOuter ? 13 : 9;
       ctx.stroke();
-    }
+    });
 
-    for (const e of EDGES) {
-      const a = NODES[e.a];
-      const b = NODES[e.b];
+    // Layer 2: Main recessed carved groove channel
+    LINES.forEach((line, idx) => {
+      const a = NODES[line[0]];
+      const b = NODES[line[line.length - 1]];
+      const isOuter = OUTER_LINE_INDICES.has(idx);
       ctx.beginPath();
       ctx.moveTo(a.x, a.y);
       ctx.lineTo(b.x, b.y);
-      ctx.strokeStyle = e.isOuter ? pal.grooveOuter : pal.grooveInner;
-      ctx.lineWidth = e.isOuter ? 8.5 : 5;
+      ctx.strokeStyle = isOuter ? pal.grooveOuter : pal.grooveInner;
+      ctx.lineWidth = isOuter ? 10 : 6.8;
       ctx.stroke();
-    }
+    });
+
+    // Layer 3: Upper-left deep inner shadow core inside the groove trench
+    LINES.forEach((line, idx) => {
+      const a = NODES[line[0]];
+      const b = NODES[line[line.length - 1]];
+      const isOuter = OUTER_LINE_INDICES.has(idx);
+      ctx.beginPath();
+      ctx.moveTo(a.x - 0.8, a.y - 1.1);
+      ctx.lineTo(b.x - 0.8, b.y - 1.1);
+      ctx.strokeStyle = theme.id === 'dessert' ? 'rgba(138, 86, 98, 0.28)' : 'rgba(38, 18, 6, 0.34)';
+      ctx.lineWidth = isOuter ? 4.4 : 2.8;
+      ctx.stroke();
+    });
 
     ctx.restore();
   }
 
+  /**
+   * Draw oversized CNC-carved concave circular sockets (86rpx diameter / 94rpx hub)
+   * with authentic inverted top-left cavity shadow + bottom-right specular chamfer lip,
+   * so pieces visibly nestle INSIDE the carved pits.
+   */
   private drawRecessedSlots(ctx: CanvasRenderingContext2D, theme: SkinTheme, timeSec: number): void {
     const pal = theme.palette;
+    const isLightCeramic = theme.id === 'dessert';
+    const isDarkLacquer = theme.id === 'guochao';
+
     for (const n of NODES) {
       const isHub = n.id === CENTER_HUB_ID;
-      const r = isHub ? 32 : 22;
+      const r = isHub ? HUB_SOCKET_RADIUS_RPX : SOCKET_RADIUS_RPX;
 
       ctx.save();
+
+      // Hub subtle golden halo outside socket
       if (isHub) {
-        const pulse = 0.75 + 0.25 * Math.sin(timeSec * 2.6);
-        const glow = ctx.createRadialGradient(n.x, n.y, 12, n.x, n.y, 50);
+        const pulse = 0.72 + 0.28 * Math.sin(timeSec * 2.4);
+        const glow = ctx.createRadialGradient(n.x, n.y, r - 6, n.x, n.y, r + 18);
         glow.addColorStop(0, pal.hubGlow);
         glow.addColorStop(1, 'rgba(0,0,0,0)');
         ctx.globalAlpha = pulse;
         ctx.fillStyle = glow;
         ctx.beginPath();
-        ctx.arc(n.x, n.y, 50, 0, Math.PI * 2);
+        ctx.arc(n.x, n.y, r + 18, 0, Math.PI * 2);
         ctx.fill();
         ctx.globalAlpha = 1;
       }
 
-      const grad = ctx.createLinearGradient(n.x - r, n.y - r, n.x + r, n.y + r);
-      grad.addColorStop(0, pal.slotRecessTop);
-      grad.addColorStop(1, pal.slotRecessBottom);
+      // 1. Outer beveled rim: bright sunlit catch-light on bottom-right, subtle dark chamfer top-left
+      const rimGrad = ctx.createLinearGradient(n.x - r, n.y - r, n.x + r, n.y + r);
+      rimGrad.addColorStop(0, isLightCeramic ? 'rgba(165, 118, 128, 0.45)' : 'rgba(46, 22, 8, 0.48)');
+      rimGrad.addColorStop(0.48, 'rgba(0, 0, 0, 0)');
+      rimGrad.addColorStop(1, isDarkLacquer ? 'rgba(255, 222, 138, 0.55)' : 'rgba(255, 252, 244, 0.85)');
       ctx.beginPath();
-      ctx.arc(n.x, n.y, r, 0, Math.PI * 2);
-      ctx.fillStyle = grad;
+      ctx.arc(n.x, n.y, r + 2.2, 0, Math.PI * 2);
+      ctx.fillStyle = rimGrad;
       ctx.fill();
 
-      ctx.lineWidth = isHub ? 3.5 : 2;
+      // 2. Concave basin interior gradient (darker upper-left wall -> warmer reflected lower-right floor)
+      const pitGrad = ctx.createLinearGradient(n.x - r, n.y - r, n.x + r, n.y + r);
+      pitGrad.addColorStop(0, isDarkLacquer ? '#260605' : isLightCeramic ? '#D8B9BF' : '#9B6D3F');
+      pitGrad.addColorStop(0.45, pal.slotRecessTop);
+      pitGrad.addColorStop(1, pal.slotRecessBottom);
+      ctx.beginPath();
+      ctx.arc(n.x, n.y, r, 0, Math.PI * 2);
+      ctx.fillStyle = pitGrad;
+      ctx.fill();
+
+      // 3. Clipped inner wall cast shadow (creates unmistakable 3D sunken depth!)
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(n.x, n.y, r, 0, Math.PI * 2);
+      ctx.clip();
+
+      // Thick dark inner shadow ring offset toward bottom-right so it darkens the top-left inner wall
+      ctx.beginPath();
+      ctx.arc(n.x + 5, n.y + 6, r + 1.5, 0, Math.PI * 2);
+      ctx.lineWidth = 11;
+      ctx.strokeStyle = isLightCeramic
+        ? 'rgba(148, 98, 110, 0.42)'
+        : isDarkLacquer
+          ? 'rgba(12, 2, 1, 0.72)'
+          : 'rgba(54, 28, 10, 0.46)';
+      ctx.stroke();
+
+      // Inner bright floor bounce on bottom-right wall
+      ctx.beginPath();
+      ctx.arc(n.x - 4, n.y - 5, r + 1, 0, Math.PI * 2);
+      ctx.lineWidth = 5;
+      ctx.strokeStyle = isDarkLacquer ? 'rgba(255, 214, 128, 0.16)' : 'rgba(255, 250, 240, 0.34)';
+      ctx.stroke();
+
+      // Subtle concentric milled seat ring inside empty pit
+      ctx.beginPath();
+      ctx.arc(n.x, n.y, r - 6, 0, Math.PI * 2);
+      ctx.lineWidth = 1.4;
+      ctx.strokeStyle = isDarkLacquer ? 'rgba(240, 196, 92, 0.22)' : 'rgba(92, 56, 26, 0.16)';
+      ctx.stroke();
+      ctx.restore();
+
+      // 4. Precision rim hairline
+      ctx.beginPath();
+      ctx.arc(n.x, n.y, r, 0, Math.PI * 2);
+      ctx.lineWidth = isHub ? 3.2 : 1.8;
       ctx.strokeStyle = isHub ? pal.hubRing : pal.slotRim;
       ctx.stroke();
 
+      // 5. Center ornament inside empty socket
       if (isHub) {
         ctx.save();
         ctx.translate(n.x, n.y);
-        ctx.rotate(timeSec * 0.15);
+        ctx.rotate(timeSec * 0.12);
         ctx.fillStyle = pal.hubStar;
+        ctx.globalAlpha = 0.85;
         ctx.beginPath();
         for (let i = 0; i < 16; i++) {
-          const rad = i % 2 === 0 ? 18 : 7.5;
+          const rad = i % 2 === 0 ? 22 : 9;
           const ang = (i * Math.PI) / 8;
           if (i === 0) ctx.moveTo(Math.cos(ang) * rad, Math.sin(ang) * rad);
           else ctx.lineTo(Math.cos(ang) * rad, Math.sin(ang) * rad);
@@ -338,15 +444,17 @@ export class BoardRenderer {
         ctx.restore();
 
         ctx.beginPath();
-        ctx.arc(n.x, n.y, 5, 0, Math.PI * 2);
+        ctx.arc(n.x, n.y, 6, 0, Math.PI * 2);
         ctx.fillStyle = pal.hubRing;
         ctx.fill();
       } else {
         ctx.beginPath();
-        ctx.arc(n.x, n.y, 3.5, 0, Math.PI * 2);
+        ctx.arc(n.x, n.y, 4.5, 0, Math.PI * 2);
         ctx.fillStyle = pal.slotRim;
+        ctx.globalAlpha = 0.55;
         ctx.fill();
       }
+
       ctx.restore();
     }
   }
@@ -358,7 +466,7 @@ export class BoardRenderer {
     const to = NODES[lm.to];
     ctx.save();
     ctx.strokeStyle = theme.palette.hubRing;
-    ctx.globalAlpha = 0.38;
+    ctx.globalAlpha = 0.42;
     ctx.lineWidth = 4;
     ctx.setLineDash([8, 8]);
     ctx.beginPath();
@@ -392,17 +500,17 @@ export class BoardRenderer {
     }
     ctx.stroke();
 
-    const pulse = 1 + 0.09 * Math.sin(timeSec * 6);
+    const pulse = 1 + 0.08 * Math.sin(timeSec * 6);
     ctx.setLineDash([]);
     ctx.beginPath();
-    ctx.arc(start.x, start.y, 44 * pulse, 0, Math.PI * 2);
+    ctx.arc(start.x, start.y, 45 * pulse, 0, Math.PI * 2);
     ctx.strokeStyle = '#FFB703';
     ctx.lineWidth = 5;
     ctx.stroke();
 
     const end = NODES[hintPath.finalTo];
     ctx.beginPath();
-    ctx.arc(end.x, end.y, 18 * pulse, 0, Math.PI * 2);
+    ctx.arc(end.x, end.y, 20 * pulse, 0, Math.PI * 2);
     ctx.fillStyle = 'rgba(255, 183, 3, 0.35)';
     ctx.fill();
     ctx.restore();
@@ -419,12 +527,13 @@ export class BoardRenderer {
     if (selectedNode < 0 || legalMoves.length === 0) return;
     const pal = theme.palette;
     const fromCoord = NODES[selectedNode];
-    const pulse = 0.88 + 0.16 * Math.sin(timeSec * 5.2);
+    const pulse = 0.88 + 0.14 * Math.sin(timeSec * 5.2);
 
     for (const m of legalMoves) {
       const toCoord = NODES[m.to];
       const isJump = m.captured !== undefined;
       const isSnapped = drag !== null && drag.snapTargetNode === m.to;
+      const socketR = m.to === CENTER_HUB_ID ? HUB_SOCKET_RADIUS_RPX : SOCKET_RADIUS_RPX;
 
       if (isJump) {
         ctx.save();
@@ -441,23 +550,26 @@ export class BoardRenderer {
       }
 
       ctx.save();
-      const baseR = isJump ? 21 : 16;
       const ringColor = isJump ? pal.jumpPath : pal.validDot;
 
+      // Glowing ring nestled right inside the target socket!
       ctx.beginPath();
-      ctx.arc(toCoord.x, toCoord.y, (baseR + (isSnapped ? 14 : 9)) * pulse, 0, Math.PI * 2);
+      ctx.arc(toCoord.x, toCoord.y, socketR - 5, 0, Math.PI * 2);
+      ctx.strokeStyle = ringColor;
+      ctx.lineWidth = isSnapped ? 6 : 4;
+      ctx.globalAlpha = isSnapped ? 0.95 : 0.72 * pulse;
+      ctx.stroke();
+
+      // Inner beacon dot
+      const dotR = isJump ? 15 : 12;
+      ctx.globalAlpha = 0.92;
+      ctx.beginPath();
+      ctx.arc(toCoord.x, toCoord.y, dotR * pulse, 0, Math.PI * 2);
       ctx.fillStyle = ringColor;
-      ctx.globalAlpha = isSnapped ? 0.36 : 0.22;
       ctx.fill();
 
-      ctx.globalAlpha = 0.95;
       ctx.beginPath();
-      ctx.arc(toCoord.x, toCoord.y, isSnapped ? baseR * 0.85 : baseR * 0.65, 0, Math.PI * 2);
-      ctx.fillStyle = ringColor;
-      ctx.fill();
-
-      ctx.beginPath();
-      ctx.arc(toCoord.x, toCoord.y, baseR * 0.28, 0, Math.PI * 2);
+      ctx.arc(toCoord.x, toCoord.y, dotR * 0.4, 0, Math.PI * 2);
       ctx.fillStyle = '#FFFFFF';
       ctx.fill();
       ctx.restore();
@@ -480,7 +592,6 @@ export class BoardRenderer {
       dropInPieces,
     } = p;
 
-    // Phase 3a: Outgoing scatter animation
     if (scatterPieces && scatterPieces.length > 0) {
       for (const sp of scatterPieces) {
         const alpha = Math.max(0, 1 - sp.progress);
@@ -504,19 +615,18 @@ export class BoardRenderer {
       return;
     }
 
-    // Phase 3b: Incoming staggered rain-drop animation (400ms, 25ms stagger)
     if (dropInPieces && dropInPieces.length > 0) {
       for (const dp of dropInPieces) {
         const localT = (dp.elapsedSec - dp.delaySec) / Math.max(0.01, dp.durationSec);
         if (localT < 0) continue;
         const clamped = Math.min(1, localT);
-        // Overshoot elastic drop bounce
-        const eased = clamped < 0.78
-          ? Math.pow(clamped / 0.78, 2)
-          : 1 - Math.sin(((clamped - 0.78) / 0.22) * Math.PI) * 0.08;
+        const eased =
+          clamped < 0.78
+            ? Math.pow(clamped / 0.78, 2)
+            : 1 - Math.sin(((clamped - 0.78) / 0.22) * Math.PI) * 0.08;
         const coord = NODES[dp.nodeId];
         const dropOffsetY = (1 - eased) * -220;
-        const bounceScale = clamped > 0.78 && clamped < 0.96 ? 1.08 : 1.0;
+        const bounceScale = clamped > 0.78 && clamped < 0.96 ? 1.06 : 1.0;
 
         ctx.save();
         ctx.globalAlpha = Math.min(1, localT * 3);
@@ -532,6 +642,7 @@ export class BoardRenderer {
           isCaptureWarn: false,
           isComboLocked: false,
           isGoldenEgg: dp.nodeId === goldenEggNode && dp.player === 2,
+          socketRadius: dp.nodeId === CENTER_HUB_ID ? HUB_SOCKET_RADIUS_RPX : SOCKET_RADIUS_RPX,
         });
         ctx.restore();
       }
@@ -563,10 +674,11 @@ export class BoardRenderer {
         assets,
         timeSec,
         elevated: isSelected || isComboLocked,
-        scale: isSelected ? 1.12 : 1.0,
+        scale: isSelected ? 1.14 : 1.0,
         isCaptureWarn: isCaptureTarget,
         isComboLocked,
         isGoldenEgg,
+        socketRadius: n.id === CENTER_HUB_ID ? HUB_SOCKET_RADIUS_RPX : SOCKET_RADIUS_RPX,
       });
 
       if (p.showNodeIds) {
@@ -619,7 +731,7 @@ export class BoardRenderer {
     const x = a.x + (b.x - a.x) * eased;
     const arcHeight = flight.isFinishingBlow ? 102 : flight.isJump ? 78 : 26;
     const y = a.y + (b.y - a.y) * eased - Math.sin(t * Math.PI) * arcHeight;
-    const scale = 1 + Math.sin(t * Math.PI) * (flight.isFinishingBlow ? 0.36 : flight.isJump ? 0.24 : 0.1);
+    const scale = 1 + Math.sin(t * Math.PI) * (flight.isFinishingBlow ? 0.36 : flight.isJump ? 0.24 : 0.12);
 
     this.drawSingleToken(ctx, {
       x,
@@ -636,6 +748,11 @@ export class BoardRenderer {
     });
   }
 
+  /**
+   * Render a 3D piece either:
+   * - SEATED INSIDE its recessed wooden socket (tight AO seam + upper-left socket-wall occlusion shadow + visible outer beveled wooden rim), OR
+   * - LIFTED OUT of the socket when selected/dragging/jumping (floating soft shadow + golden/team selection halo).
+   */
   private drawSingleToken(
     ctx: CanvasRenderingContext2D,
     opts: {
@@ -650,6 +767,7 @@ export class BoardRenderer {
       isCaptureWarn: boolean;
       isComboLocked: boolean;
       isGoldenEgg: boolean;
+      socketRadius?: number;
     }
   ): void {
     const {
@@ -664,16 +782,18 @@ export class BoardRenderer {
       isCaptureWarn,
       isComboLocked,
       isGoldenEgg,
+      socketRadius = SOCKET_RADIUS_RPX,
     } = opts;
     const size = TOKEN_DIAMETER_RPX * scale;
-    const liftY = elevated ? -10 : 0;
+    // Seated piece sinks subtly (+1.5px) into the carved basin; elevated piece lifts cleanly out (-13px)!
+    const liftY = elevated ? -13 : 1.5;
     const drawY = y + liftY;
     const assetKey = player === 2 ? theme.topAssetKey : theme.bottomAssetKey;
     const ringColor = player === 2 ? theme.topRingColor : theme.bottomRingColor;
 
     ctx.save();
 
-    // Golden Piece Easter Egg glowing aura (PRD 3.1: 金橘子/宝箱子)
+    // Golden Piece Easter Egg glowing aura
     if (isGoldenEgg) {
       const pulse = 1 + 0.08 * Math.sin(timeSec * 5.8);
       ctx.save();
@@ -688,32 +808,39 @@ export class BoardRenderer {
     }
 
     if (elevated) {
-      const pulse = 1 + 0.08 * Math.sin(timeSec * 6.5);
+      // Lifted out of socket: soft offset drop shadow onto the board surface
+      ctx.save();
+      ctx.beginPath();
+      ctx.ellipse(x + 4, y + 14, size * 0.43, size * 0.28, 0, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(28, 14, 6, 0.32)';
+      ctx.fill();
+      ctx.restore();
+
+      // Selection / Combo halo
+      const pulse = 1 + 0.07 * Math.sin(timeSec * 6.5);
       ctx.save();
       ctx.beginPath();
       ctx.arc(x, drawY, size * 0.54 * pulse, 0, Math.PI * 2);
       ctx.strokeStyle = isComboLocked ? '#FFB703' : ringColor;
       ctx.lineWidth = 5;
-      ctx.globalAlpha = 0.85;
+      ctx.globalAlpha = 0.88;
       ctx.stroke();
+      ctx.restore();
+    } else {
+      // SEATED IN SOCKET: tight dark contact ambient occlusion snug inside the pit floor
+      ctx.save();
+      const ao = ctx.createRadialGradient(x + 1, y + 2, size * 0.34, x + 1, y + 2, size * 0.54);
+      ao.addColorStop(0, 'rgba(24, 10, 2, 0.55)');
+      ao.addColorStop(0.75, 'rgba(24, 10, 2, 0.38)');
+      ao.addColorStop(1, 'rgba(24, 10, 2, 0)');
+      ctx.fillStyle = ao;
+      ctx.beginPath();
+      ctx.arc(x + 1, y + 2, size * 0.54, 0, Math.PI * 2);
+      ctx.fill();
       ctx.restore();
     }
 
-    ctx.save();
-    ctx.beginPath();
-    ctx.ellipse(
-      x,
-      y + (elevated ? 12 : 6),
-      size * (elevated ? 0.44 : 0.46),
-      size * (elevated ? 0.28 : 0.36),
-      0,
-      0,
-      Math.PI * 2
-    );
-    ctx.fillStyle = elevated ? 'rgba(35, 18, 8, 0.28)' : 'rgba(35, 18, 8, 0.34)';
-    ctx.fill();
-    ctx.restore();
-
+    // Draw 3D sculpted piece sprite
     const img = assets.get(assetKey);
     if (img) {
       ctx.drawImage(img as unknown as CanvasImageSource, x - size / 2, drawY - size / 2, size, size);
@@ -727,25 +854,53 @@ export class BoardRenderer {
       ctx.stroke();
     }
 
+    // SEATED OCCLUSION OVERLAY: socket upper-left wall casts a subtle crescent shadow onto the piece,
+    // and socket lower-right wood lip catches warm rim light — locking the piece physically INTO the board!
+    if (!elevated) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(x, y, socketRadius, 0, Math.PI * 2);
+      ctx.clip();
+
+      // Soft crescent shadow cast from top-left wooden cavity lip onto the seated piece edge
+      ctx.beginPath();
+      ctx.arc(x + 6, y + 7, socketRadius - 1, 0, Math.PI * 2);
+      ctx.lineWidth = 10;
+      ctx.strokeStyle =
+        theme.id === 'dessert' ? 'rgba(130, 82, 96, 0.24)' : 'rgba(28, 12, 4, 0.30)';
+      ctx.stroke();
+      ctx.restore();
+
+      // Subtle bottom-right specular rim on the socket edge outside the piece
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(x, y, socketRadius + 0.8, 0.15 * Math.PI, 0.78 * Math.PI);
+      ctx.strokeStyle =
+        theme.id === 'guochao' ? 'rgba(255, 224, 138, 0.45)' : 'rgba(255, 252, 245, 0.62)';
+      ctx.lineWidth = 2.2;
+      ctx.lineCap = 'round';
+      ctx.stroke();
+      ctx.restore();
+    }
+
     // Golden rim & treasure tag for Golden Piece Easter Egg
     if (isGoldenEgg) {
       ctx.save();
       ctx.beginPath();
       ctx.arc(x, drawY, size * 0.49, 0, Math.PI * 2);
       ctx.strokeStyle = '#FFD000';
-      ctx.lineWidth = 5;
+      ctx.lineWidth = 4.5;
       ctx.stroke();
 
-      // Tiny golden treasure badge top-left
       ctx.beginPath();
-      ctx.arc(x - size * 0.34, drawY - size * 0.34, 14, 0, Math.PI * 2);
+      ctx.arc(x - size * 0.34, drawY - size * 0.34, 13, 0, Math.PI * 2);
       ctx.fillStyle = '#F59E0B';
       ctx.fill();
       ctx.strokeStyle = '#FFF8D6';
       ctx.lineWidth = 2;
       ctx.stroke();
       ctx.fillStyle = '#FFFFFF';
-      ctx.font = '900 15px "PingFang SC", sans-serif';
+      ctx.font = '900 14px "PingFang SC", sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText('宝', x - size * 0.34, drawY - size * 0.33);

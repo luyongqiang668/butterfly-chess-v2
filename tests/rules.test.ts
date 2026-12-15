@@ -6,7 +6,10 @@ import {
   EDGES,
   hitTestNode,
   JUMPS,
+  LINES,
   NODES,
+  SOCKET_RADIUS_RPX,
+  TOKEN_DIAMETER_RPX,
 } from '../src/core/topology';
 import {
   applyTurnPath,
@@ -64,13 +67,26 @@ function createMockPlatform(): PlatformAdapter {
   };
 }
 
-test('Topology has 19 nodes, correct center hub degree, and anti-mistouch widened throat spacing', () => {
+test('Topology has 19 strictly collinear nodes, recessed socket clearance, and anti-mistouch spacing', () => {
   assert.equal(NODES.length, 19);
   assert.equal(ADJACENTS[CENTER_HUB_ID].length, 6);
   assert.deepEqual([...ADJACENTS[CENTER_HUB_ID]], [6, 7, 8, 10, 11, 12]);
   assert.equal(EDGES.length, 30);
   assert.ok(NODES[7].x - NODES[6].x >= 110);
   assert.ok(NODES[11].x - NODES[10].x >= 110);
+  assert.ok(SOCKET_RADIUS_RPX * 2 > TOKEN_DIAMETER_RPX, 'Carved sockets must frame seated pieces');
+
+  // Every line in LINES must be 100% mathematically straight (cross product === 0)
+  for (const line of LINES) {
+    const a = NODES[line[0]];
+    const b = NODES[line[line.length - 1]];
+    for (let i = 1; i < line.length - 1; i++) {
+      const p = NODES[line[i]];
+      const cross = (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x);
+      assert.equal(cross, 0, `Node ${p.id} must lie strictly on line ${line[0]}-${line[line.length - 1]}`);
+    }
+  }
+
   for (const n of NODES) assert.equal(hitTestNode(n.x, n.y), n.id);
 });
 
