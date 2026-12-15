@@ -10,7 +10,7 @@ import {
 } from './rules';
 import { CENTER_HUB_ID, Player } from './topology';
 
-export type AIDifficulty = 'easy' | 'medium' | 'hard';
+export type AIDifficulty = 'rookie' | 'easy' | 'medium' | 'hard';
 
 const NODE_WEIGHTS: readonly number[] = [
   4, 6, 4,       // row 0
@@ -114,6 +114,23 @@ export function chooseAIMove(state: GameState, difficulty: AIDifficulty): MultiS
   if (paths.length === 1) return paths[0];
 
   const player = state.currentPlayer;
+
+  if (difficulty === 'rookie') {
+    // Beginner-friendly full-board AI: plays actively toward center without harsh punishment,
+    // leaving natural capture & multi-jump opportunities for new players.
+    const nonCaptures = paths.filter((p) => p.capturedNodes.length === 0);
+    if (nonCaptures.length > 0 && Math.random() < 0.58) {
+      return nonCaptures[Math.floor(Math.random() * nonCaptures.length)];
+    }
+    const scored = paths.map((p) => {
+      const next = applyTurnPath(state, p);
+      const base = evaluateState(next, player) * 0.35;
+      const jitter = (Math.random() - 0.5) * 180;
+      return { path: p, score: base + jitter };
+    });
+    scored.sort((a, b) => b.score - a.score);
+    return scored[0].path;
+  }
 
   if (difficulty === 'easy') {
     // Prefer captures 65% of the time, otherwise light heuristic + jitter

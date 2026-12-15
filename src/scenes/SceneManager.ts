@@ -1,7 +1,10 @@
 import { AdSlotId } from '../config/gameSystems';
+import { getThemeById } from '../config/themes';
 import { AIDifficulty } from '../core/ai';
+import { CampaignLevel } from '../core/campaign';
 import { EndgamePuzzle } from '../core/puzzles';
 import { PlatformAdapter } from '../platform/PlatformAdapter';
+import { handleRulesGuideTap, renderRulesGuideModal } from '../render/RulesGuideModal';
 import { drawCard, drawProgressBar, drawTactileButton, HitRegion, pointInRect } from '../render/UIPrimitives';
 import { AdManager } from '../systems/AdManager';
 import { Analytics } from '../systems/Analytics';
@@ -10,14 +13,24 @@ import { AudioManager } from '../systems/AudioManager';
 import { LeaderboardManager } from '../systems/Leaderboard';
 import { Store } from '../systems/Store';
 
-export type SceneName = 'lobby' | 'game' | 'shop' | 'checkin' | 'puzzles' | 'analytics' | 'leaderboard';
+export type SceneName =
+  | 'lobby'
+  | 'game'
+  | 'shop'
+  | 'checkin'
+  | 'puzzles'
+  | 'endgames'
+  | 'profile'
+  | 'analytics'
+  | 'leaderboard';
 
-export type GameMode = 'ranked' | 'ai' | 'local2p' | 'puzzle';
+export type GameMode = 'campaign' | 'endgame' | 'ranked' | 'ai' | 'local2p';
 
 export interface GameLaunchConfig {
   mode: GameMode;
   difficulty?: AIDifficulty;
-  puzzle?: EndgamePuzzle;
+  campaignLevel?: CampaignLevel;
+  endgame?: EndgamePuzzle;
 }
 
 export interface Scene {
@@ -54,6 +67,8 @@ export interface SceneContext {
   leaderboard: LeaderboardManager;
   navigate(name: SceneName, params?: unknown): void;
   showToast(text: string): void;
+  openRulesGuide(): void;
+  isRulesGuideOpen(): boolean;
   viewWidth: number;
   viewHeight: number;
 }
@@ -65,6 +80,8 @@ export class SceneManager {
   private toast: ToastItem | null = null;
   private adOverlay: AdOverlayState | null = null;
   private adHitRegions: HitRegion[] = [];
+  private rulesGuideOpen = false;
+  private rulesGuideHits: HitRegion[] = [];
   public ctx: SceneContext;
 
   constructor(deps: {
@@ -80,6 +97,8 @@ export class SceneManager {
       ...deps,
       navigate: (name, params) => this.navigate(name, params),
       showToast: (text) => this.showToast(text),
+      openRulesGuide: () => this.openRulesGuide(),
+      isRulesGuideOpen: () => this.rulesGuideOpen,
       viewWidth: 750,
       viewHeight: 1460,
     };
@@ -105,6 +124,7 @@ export class SceneManager {
   navigate(name: SceneName, params?: unknown): void {
     const next = this.scenes.get(name);
     if (!next) return;
+    this.rulesGuideOpen = false;
     this.activeScene?.onExit?.();
     this.activeName = name;
     this.activeScene = next;
@@ -117,6 +137,12 @@ export class SceneManager {
 
   showToast(text: string): void {
     this.toast = { text, life: 0, maxLife: 2.3 };
+  }
+
+  openRulesGuide(): void {
+    this.rulesGuideOpen = true;
+    this.ctx.store.profile.seenRulesGuide = true;
+    this.ctx.store.save();
   }
 
   update(dt: number, timeSec: number): void {
@@ -135,6 +161,16 @@ export class SceneManager {
     this.ctx.viewHeight = viewH;
 
     this.activeScene?.render(ctx, viewW, viewH, timeSec);
+
+    if (this.rulesGuideOpen) {
+      const theme = getThemeById(this.ctx.store.profile.selectedTheme);
+      this.rulesGuideHits = renderRulesGuideModal(ctx, viewW, viewH, theme, () => {
+        this.ctx.audio.playTap();
+        this.rulesGuideOpen = false;
+      });
+    } else {
+      this.rulesGuideHits = [];
+    }
 
     if (this.adOverlay) {
       this.renderAdOverlay(ctx, viewW, viewH);
@@ -243,16 +279,20 @@ export class SceneManager {
       }
       return;
     }
+    if (this.rulesGuideOpen) {
+      handleRulesGuideTap(x, y, this.rulesGuideHits);
+      return;
+    }
     this.activeScene?.onPointerDown(x, y);
   }
 
   handlePointerMove(x: number, y: number): void {
-    if (this.adOverlay) return;
+    if (this.adOverlay || this.rulesGuideOpen) return;
     this.activeScene?.onPointerMove?.(x, y);
   }
 
   handlePointerUp(x: number, y: number): void {
-    if (this.adOverlay) return;
+    if (this.adOverlay || this.rulesGuideOpen) return;
     this.activeScene?.onPointerUp?.(x, y);
   }
 }

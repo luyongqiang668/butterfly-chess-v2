@@ -1,19 +1,34 @@
 import { getThemeById } from '../config/themes';
-import { PUZZLES } from '../core/puzzles';
+import {
+  CAMPAIGN_LEVELS,
+  CampaignLevel,
+  formatCampaignGoalText,
+  formatCampaignLimitText,
+  formatCampaignStar3Text,
+  getCampaignModeBadge,
+} from '../core/campaign';
 import {
   drawCard,
   drawPill,
   drawProgressBar,
   drawStar,
+  drawTactileButton,
   HitRegion,
   pointInRect,
 } from '../render/UIPrimitives';
 import { GameLaunchConfig, Scene, SceneContext } from './SceneManager';
 
+/**
+ * 完整版 30 关冲关大地图（参考天天爱消除 & 连连看冲关设计）：
+ * - 每一关均为完整 9v9 蝴蝶棋开局
+ * - 清晰标注每关玩法徽章（吃子 / 连跳 / 限时 / 竞速 / 歼灭 / BOSS）
+ * - 点击关卡节点弹出关卡目标确认卡（显示目标、步数/倒计时、3★线、宝箱预告），一键开打
+ */
 export class PuzzleSelectScene implements Scene {
   private ctx: SceneContext;
   private hits: HitRegion[] = [];
   private activeChapter: 1 | 2 | 3 = 1;
+  private previewLevel: CampaignLevel | null = null;
 
   constructor(ctx: SceneContext) {
     this.ctx = ctx;
@@ -21,6 +36,7 @@ export class PuzzleSelectScene implements Scene {
 
   onEnter(): void {
     this.ctx.leaderboard.refreshFriends();
+    this.previewLevel = null;
     const highest = this.ctx.store.profile.highestClearedLevel;
     this.activeChapter = highest >= 20 ? 3 : highest >= 10 ? 2 : 1;
   }
@@ -47,8 +63,8 @@ export class PuzzleSelectScene implements Scene {
     c.textAlign = 'center';
     c.textBaseline = 'middle';
     c.fillText('‹ 大厅', backRect.x + 54, backRect.y + 29);
-    c.font = '900 32px "PingFang SC", sans-serif';
-    c.fillText('30 关冲关地图', viewW / 2, 68);
+    c.font = '900 31px "PingFang SC", sans-serif';
+    c.fillText('完整版冲关 · 30关', viewW / 2 - 10, 68);
     c.restore();
 
     this.hits.push({
@@ -61,8 +77,8 @@ export class PuzzleSelectScene implements Scene {
     });
 
     // Three-Tier Leaderboard Button on Top Right
-    const lbRect = { x: viewW - 178, y: 40, w: 150, h: 56 };
-    drawPill(c, lbRect.x, lbRect.y, lbRect.w, lbRect.h, '🏆 排行榜', '#E25B3B', '#FFFFFF', 22);
+    const lbRect = { x: viewW - 168, y: 40, w: 140, h: 56 };
+    drawPill(c, lbRect.x, lbRect.y, lbRect.w, lbRect.h, '🏆 排行榜', '#E25B3B', '#FFFFFF', 21);
     this.hits.push({
       id: 'open_leaderboard_from_map',
       rect: lbRect,
@@ -74,21 +90,21 @@ export class PuzzleSelectScene implements Scene {
 
     // Progress & Streak & Province Banner
     const totalStars = this.ctx.store.getTotalPuzzleStars();
-    const maxStars = PUZZLES.length * 3;
+    const maxStars = CAMPAIGN_LEVELS.length * 3;
     drawCard(c, 28, 112, viewW - 56, 108, 26, pal.cardBg, 'rgba(130,90,50,0.16)', true);
     c.save();
     c.textAlign = 'left';
     c.fillStyle = pal.textPrimary;
     c.font = '800 22px "PingFang SC", sans-serif';
     c.fillText(
-      `已通 ${profile.highestClearedLevel}/30 关 · ${totalStars}/${maxStars}★`,
+      `完整 9v9 冲关 · 已通 ${profile.highestClearedLevel}/${CAMPAIGN_LEVELS.length} 关 · ${totalStars}/${maxStars}★`,
       52,
       146
     );
     c.fillStyle = pal.textSecondary;
     c.font = '600 18px "PingFang SC", sans-serif';
     c.fillText(
-      `悔棋碎片 ${profile.undoShards}/3 · ${profile.province}队今日 +${profile.provinceTodayCount} 关`,
+      `限步吃子 · 限时竞速 · 全歼BOSS · ${profile.province}队今日 +${profile.provinceTodayCount} 关`,
       52,
       180
     );
@@ -98,36 +114,34 @@ export class PuzzleSelectScene implements Scene {
       const pct = Math.min(50, (profile.campaignStreak - 1) * 10);
       drawPill(
         c,
-        viewW - 236,
-        126,
-        186,
+        viewW - 220,
+        124,
+        172,
         36,
         `🔥 ${profile.campaignStreak}连胜 +${pct}%`,
         '#FF5722',
         '#FFFFFF',
         18
       );
-    } else {
-      drawPill(
-        c,
-        viewW - 236,
-        126,
-        186,
-        36,
-        `皮肤充能 ${profile.skinChargePercent}%`,
-        'rgba(226, 91, 59, 0.14)',
-        pal.accent,
-        18
-      );
     }
-    drawProgressBar(c, viewW - 236, 174, 186, 16, profile.highestClearedLevel / 30, 'rgba(130,90,50,0.14)', '#F4B400', '#E08E00');
+    drawProgressBar(
+      c,
+      viewW - 220,
+      174,
+      172,
+      16,
+      profile.highestClearedLevel / CAMPAIGN_LEVELS.length,
+      'rgba(130,90,50,0.14)',
+      '#F4B400',
+      '#E08E00'
+    );
 
     // Chapter Switcher (3 Chapters of 10 levels)
     const chY = 236;
     const chapters: { id: 1 | 2 | 3; label: string }[] = [
-      { id: 1, label: '第一章 1~10' },
-      { id: 2, label: '第二章 11~20' },
-      { id: 3, label: '终章 21~30' },
+      { id: 1, label: '启程 1~10' },
+      { id: 2, label: '疾风 11~20' },
+      { id: 3, label: '棋圣 21~30' },
     ];
     const chW = (viewW - 84) / 3;
     chapters.forEach((ch, idx) => {
@@ -154,32 +168,31 @@ export class PuzzleSelectScene implements Scene {
       });
     });
 
-    // Winding S-Curve Campaign Map (10 nodes in 5 rows x 2 columns) with Friend Avatar Flags & Node Chests!
+    // Winding S-Curve Campaign Map (10 nodes in 5 rows x 2 columns)
     const mapY = 308;
     const mapH = Math.max(880, viewH - mapY - 30);
     drawCard(c, 28, mapY, viewW - 56, mapH, 32, 'rgba(255, 250, 240, 0.9)', 'rgba(130,90,50,0.16)', true);
 
-    const chapterLevels = PUZZLES.filter((p) => p.chapter === this.activeChapter);
-    const rowStep = (mapH - 130) / 4;
-    const nodeCoords: { x: number; y: number; pz: (typeof chapterLevels)[number] }[] = [];
+    const chapterLevels = CAMPAIGN_LEVELS.filter((l) => l.chapter === this.activeChapter);
+    const rowStep = (mapH - 134) / 4;
+    const nodeCoords: { x: number; y: number; lv: CampaignLevel }[] = [];
 
-    chapterLevels.forEach((pz, i) => {
+    chapterLevels.forEach((lv, i) => {
       const row = Math.floor(i / 2);
       const colInRow = i % 2;
-      // Snake S-curve: even rows go Left -> Right, odd rows go Right -> Left
       const isLeft = row % 2 === 0 ? colInRow === 0 : colInRow === 1;
       const nx = isLeft ? 210 : viewW - 210;
-      const ny = mapY + 78 + row * rowStep;
-      nodeCoords.push({ x: nx, y: ny, pz });
+      const ny = mapY + 80 + row * rowStep;
+      nodeCoords.push({ x: nx, y: ny, lv });
     });
 
-    // Draw winding golden/wood path segments between consecutive levels
+    // Winding path
     c.save();
     c.lineCap = 'round';
     for (let i = 0; i < nodeCoords.length - 1; i++) {
       const a = nodeCoords[i];
       const b = nodeCoords[i + 1];
-      const cleared = (profile.puzzleStars[a.pz.id] ?? 0) > 0;
+      const cleared = (profile.puzzleStars[a.lv.id] ?? 0) > 0;
       c.beginPath();
       c.moveTo(a.x, a.y);
       const midX = (a.x + b.x) / 2 + (a.x === b.x ? (a.x < viewW / 2 ? -42 : 42) : 0);
@@ -192,16 +205,16 @@ export class PuzzleSelectScene implements Scene {
     }
     c.restore();
 
-    // Draw each level node, Node Chest badge, Boss crown, and WeChat Friend Avatar Flags!
-    const nextPlayable = Math.min(30, profile.highestClearedLevel + 1);
+    const nextPlayable = Math.min(CAMPAIGN_LEVELS.length, profile.highestClearedLevel + 1);
     for (const item of nodeCoords) {
-      const { x, y, pz } = item;
-      const stars = profile.puzzleStars[pz.id] ?? 0;
-      const isCurrent = pz.id === nextPlayable;
-      const hasChest = Boolean(pz.chest);
-      const chestClaimed = profile.claimedChests.includes(pz.id);
+      const { x, y, lv } = item;
+      const stars = profile.puzzleStars[lv.id] ?? 0;
+      const isCurrent = lv.id === nextPlayable;
+      const hasChest = Boolean(lv.chest);
+      const chestClaimed = profile.claimedChests.includes(lv.id);
       const pulse = isCurrent ? 1 + 0.06 * Math.sin(timeSec * 5) : 1;
-      const rad = pz.isBoss ? 50 : 42;
+      const rad = lv.isBoss ? 50 : 42;
+      const badge = getCampaignModeBadge(lv);
 
       c.save();
       if (isCurrent) {
@@ -214,7 +227,7 @@ export class PuzzleSelectScene implements Scene {
       // Node medallion
       c.beginPath();
       c.arc(x, y, rad, 0, Math.PI * 2);
-      c.fillStyle = pz.isBoss
+      c.fillStyle = lv.isBoss
         ? '#C83E2B'
         : stars > 0
           ? '#36A86E'
@@ -223,28 +236,31 @@ export class PuzzleSelectScene implements Scene {
             : '#D9C8B2';
       c.fill();
       c.lineWidth = 4;
-      c.strokeStyle = pz.isBoss ? '#FFD166' : '#FFFDF8';
+      c.strokeStyle = lv.isBoss ? '#FFD166' : '#FFFDF8';
       c.stroke();
+
+      // Mode badge pill perched on top-right of medallion
+      drawPill(c, x + rad - 26, y - rad - 8, 58, 26, badge.label, badge.color, '#FFFFFF', 14);
 
       // Level Number
       c.fillStyle = '#FFFFFF';
       c.textAlign = 'center';
       c.textBaseline = 'middle';
-      c.font = `900 ${pz.isBoss ? 30 : 27}px "PingFang SC", sans-serif`;
-      c.fillText(pz.isBoss ? `B${pz.id}` : String(pz.id), x, y - 2);
+      c.font = `900 ${lv.isBoss ? 29 : 27}px "PingFang SC", sans-serif`;
+      c.fillText(lv.isBoss ? `B${lv.id}` : String(lv.id), x, y - 1);
 
       // Title underneath
       c.fillStyle = pal.textPrimary;
-      c.font = '800 19px "PingFang SC", sans-serif';
-      const shortTitle = pz.title.length > 8 ? pz.title.slice(0, 8) + '…' : pz.title;
-      c.fillText(shortTitle, x, y + rad + 20);
+      c.font = '800 18px "PingFang SC", sans-serif';
+      const shortTitle = lv.title.length > 8 ? lv.title.slice(0, 8) + '…' : lv.title;
+      c.fillText(shortTitle, x, y + rad + 18);
 
       // 3 Stars indicator
       for (let s = 0; s < 3; s++) {
         drawStar(
           c,
           x + (s - 1) * 24,
-          y + rad + 42,
+          y + rad + 40,
           9,
           4.2,
           5,
@@ -261,20 +277,19 @@ export class PuzzleSelectScene implements Scene {
           y - 20,
           112,
           38,
-          chestClaimed ? '宝箱已领' : pz.id === 30 ? '🎁 终极箱' : '🎁 节点箱',
+          chestClaimed ? '宝箱已领' : lv.id === 30 ? '🎁 终极箱' : '🎁 节点箱',
           chestClaimed ? 'rgba(130,90,50,0.18)' : '#F4A62A',
           chestClaimed ? pal.textSecondary : '#FFFFFF',
           16
         );
       }
 
-      // WeChat Friend Avatar Flags (PRD 4.2: 地图插旗!)
-      const friendsHere = this.ctx.leaderboard.getFriendsAtLevel(pz.id);
+      // WeChat Friend Avatar Flags (地图插旗)
+      const friendsHere = this.ctx.leaderboard.getFriendsAtLevel(lv.id);
       if (friendsHere.length > 0) {
         friendsHere.slice(0, 2).forEach((fr, fi) => {
-          const fx = x + (x < viewW / 2 ? 72 : -72);
-          const fy = y - 14 + fi * 38;
-          // Flag stem
+          const fx = x + (x < viewW / 2 ? 78 : -78);
+          const fy = y - 10 + fi * 38;
           c.beginPath();
           c.moveTo(x + (x < viewW / 2 ? rad : -rad), y);
           c.lineTo(fx, fy);
@@ -282,7 +297,6 @@ export class PuzzleSelectScene implements Scene {
           c.lineWidth = 3;
           c.stroke();
 
-          // Friend avatar pin
           c.beginPath();
           c.arc(fx, fy, 18, 0, Math.PI * 2);
           c.fillStyle = fr.avatarColor;
@@ -303,15 +317,135 @@ export class PuzzleSelectScene implements Scene {
       c.restore();
 
       this.hits.push({
-        id: `map_lv_${pz.id}`,
+        id: `map_lv_${lv.id}`,
         rect: { x: x - 64, y: y - 54, w: 128, h: 124 },
         onTap: () => {
           this.ctx.audio.playTap();
-          const cfg: GameLaunchConfig = { mode: 'puzzle', puzzle: pz };
-          this.ctx.navigate('game', cfg);
+          this.previewLevel = lv;
         },
       });
     }
+
+    if (this.previewLevel) {
+      this.renderLevelPreviewModal(c, viewW, viewH, this.previewLevel, pal);
+    }
+  }
+
+  /**
+   * Tiantian Aixiaochu style Pre-Level Mission Card (开局目标确认卡).
+   */
+  private renderLevelPreviewModal(
+    c: CanvasRenderingContext2D,
+    viewW: number,
+    viewH: number,
+    lv: CampaignLevel,
+    pal: ReturnType<typeof getThemeById>['palette']
+  ): void {
+    const stars = this.ctx.store.profile.puzzleStars[lv.id] ?? 0;
+    const badge = getCampaignModeBadge(lv);
+
+    c.save();
+    c.fillStyle = 'rgba(20, 13, 8, 0.72)';
+    c.fillRect(0, 0, viewW, viewH);
+
+    const cw = 620;
+    const ch = lv.chest ? 620 : 540;
+    const cx = (viewW - cw) / 2;
+    const cy = (viewH - ch) / 2;
+
+    drawCard(c, cx, cy, cw, ch, 34, '#FFFBF4', 'rgba(217, 155, 38, 0.42)', true);
+
+    // Header badge
+    drawPill(
+      c,
+      viewW / 2 - 150,
+      cy - 28,
+      300,
+      58,
+      `第 ${lv.id} 关 · ${badge.label}冲关`,
+      badge.color,
+      '#FFFFFF',
+      28
+    );
+
+    c.textAlign = 'center';
+    c.fillStyle = pal.textPrimary;
+    c.font = '900 32px "PingFang SC", sans-serif';
+    c.fillText(lv.title, viewW / 2, cy + 72);
+
+    c.fillStyle = pal.textSecondary;
+    c.font = '600 20px "PingFang SC", sans-serif';
+    c.fillText('完整 9v9 蝴蝶棋开局 · 双方满编对阵', viewW / 2, cy + 108);
+
+    // Stars row
+    for (let s = 0; s < 3; s++) {
+      drawStar(c, viewW / 2 + (s - 1) * 52, cy + 150, 19, 8.5, 5, s < stars ? '#F4B400' : '#DFD5C8');
+    }
+
+    // Objective & Limit Box
+    drawCard(c, cx + 34, cy + 188, cw - 68, 178, 22, 'rgba(130, 95, 62, 0.08)', 'rgba(130, 95, 62, 0.14)', false);
+    c.textAlign = 'left';
+    c.fillStyle = pal.textPrimary;
+    c.font = '800 23px "PingFang SC", sans-serif';
+    c.fillText(`🎯 过关目标：${formatCampaignGoalText(lv)}`, cx + 56, cy + 234);
+    c.fillStyle = '#B84A1E';
+    c.font = '700 21px "PingFang SC", sans-serif';
+    c.fillText(`⏳ 关卡限制：${formatCampaignLimitText(lv)}`, cx + 56, cy + 282);
+    c.fillStyle = pal.textSecondary;
+    c.font = '600 20px "PingFang SC", sans-serif';
+    c.fillText(`⭐ 三星条件：${formatCampaignStar3Text(lv)}（不悔棋）`, cx + 56, cy + 330);
+
+    if (lv.chest) {
+      drawPill(
+        c,
+        cx + 34,
+        cy + 382,
+        cw - 68,
+        54,
+        `🎁 通关即领：${lv.chest.summary}`,
+        'rgba(244, 166, 42, 0.18)',
+        '#9A5409',
+        19
+      );
+    }
+
+    const btnY = cy + ch - 104;
+    const startRect = drawTactileButton(c, cx + 44, btnY, cw - 88, 76, '开始冲关', {
+      bgTop: '#EF6D45',
+      bgBottom: '#D64827',
+      lipColor: '#9E3017',
+      textColor: '#FFFFFF',
+      fontSize: 30,
+      radius: 26,
+    });
+
+    // Backdrop tap closes preview modal
+    this.hits.push({
+      id: 'preview_backdrop',
+      rect: { x: 0, y: 0, w: viewW, h: viewH },
+      onTap: () => {
+        this.ctx.audio.playTap();
+        this.previewLevel = null;
+      },
+    });
+    this.hits.push({
+      id: 'preview_card_guard',
+      rect: { x: cx, y: cy, w: cw, h: ch },
+      onTap: () => {},
+    });
+    this.hits.push({
+      id: 'preview_start',
+      rect: startRect,
+      onTap: () => {
+        this.ctx.audio.playTap();
+        const chosen = lv;
+        this.previewLevel = null;
+        const cfg: GameLaunchConfig = { mode: 'campaign', campaignLevel: chosen };
+        this.ctx.navigate('game', cfg);
+      },
+    });
+
+    c.restore();
   }
 
   onPointerDown(x: number, y: number): void {

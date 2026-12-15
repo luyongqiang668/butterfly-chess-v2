@@ -73,6 +73,14 @@ async function buildWeb() {
   fs.copyFileSync(path.join(ROOT, 'web', 'index.html'), path.join(DIST_WEB, 'index.html'));
   copyPieces(path.join(DIST_WEB, 'assets', 'pieces'), '.png');
 
+  // Sync GitHub Pages /docs directory automatically
+  const DOCS_DIR = path.join(ROOT, 'docs');
+  ensureDir(DOCS_DIR);
+  fs.copyFileSync(path.join(DIST_WEB, 'bundle.js'), path.join(DOCS_DIR, 'bundle.js'));
+  fs.copyFileSync(path.join(DIST_WEB, 'index.html'), path.join(DOCS_DIR, 'index.html'));
+  copyPieces(path.join(DOCS_DIR, 'assets', 'pieces'), '.png');
+  fs.writeFileSync(path.join(DOCS_DIR, '.nojekyll'), '', 'utf8');
+
   // Build self-contained single-file HTML preview (with inline WebP data URIs + inline JS)
   ensureDir(DIST_STANDALONE);
   const inlineMap = {};
@@ -96,7 +104,7 @@ async function buildWeb() {
 
   const webKb = (dirSizeBytes(DIST_WEB) / 1024).toFixed(1);
   const standKb = (fs.statSync(outStandalone).size / 1024).toFixed(1);
-  console.log(`[web] Built dist/web/ (${webKb} KB) & standalone preview (${standKb} KB)`);
+  console.log(`[web] Built dist/web/ & docs/ (${webKb} KB) & standalone preview (${standKb} KB)`);
 }
 
 const args = process.argv.slice(2);

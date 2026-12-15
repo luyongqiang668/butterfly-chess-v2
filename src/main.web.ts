@@ -81,6 +81,14 @@ function bootstrap(): void {
     app.scenes.navigate('puzzles');
   });
 
+  document.getElementById('qa-open-endgame')?.addEventListener('click', () => {
+    app.scenes.navigate('endgames');
+  });
+
+  document.getElementById('qa-open-profile')?.addEventListener('click', () => {
+    app.scenes.navigate('profile');
+  });
+
   document.getElementById('qa-open-lb')?.addEventListener('click', () => {
     app.scenes.navigate('leaderboard');
   });

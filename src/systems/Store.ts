@@ -37,12 +37,14 @@ export interface PlayerProfile {
   passXp: number;
   passClaimed: number[];
   puzzleStars: Record<number, number>;
+  endgameStars: Record<number, number>;
   claimedChests: number[];
   highestClearedLevel: number;
   province: string;
   provinceTodayCount: number;
   weeklyClears: number;
   soundEnabled: boolean;
+  seenRulesGuide: boolean;
 }
 
 const STORAGE_KEY = 'butterfly_chess_v2_profile';
@@ -80,12 +82,14 @@ function defaultProfile(): PlayerProfile {
     passXp: 35,
     passClaimed: [],
     puzzleStars: {},
+    endgameStars: {},
     claimedChests: [],
     highestClearedLevel: 0,
     province: '广东',
     provinceTodayCount: 0,
     weeklyClears: 0,
     soundEnabled: true,
+    seenRulesGuide: false,
   };
 }
 
@@ -314,6 +318,8 @@ export class Store {
     maxCombo: number;
     puzzleId?: number;
     puzzleStars?: number;
+    endgameId?: number;
+    endgameStars?: number;
     customCoins?: number; // When campaign roulette/formula handles coins directly
   }): {
     coinsEarned: number;
@@ -321,6 +327,8 @@ export class Store {
     passXpEarned: number;
     prevHighestLevel: number;
   } {
+    const isCampaign = params.mode === 'campaign' || params.mode === 'puzzle';
+    const isEndgame = params.mode === 'endgame';
     const theme = this.profile.selectedTheme;
     const prevHighestLevel = this.profile.highestClearedLevel;
     this.profile.skinMastery[theme] = (this.profile.skinMastery[theme] ?? 0) + (params.result === 'win' ? 15 : 6);
@@ -333,13 +341,13 @@ export class Store {
     if (params.result === 'win') {
       this.profile.wins += 1;
       this.profile.winStreak += 1;
-      if (params.mode === 'puzzle') {
+      if (isCampaign) {
         this.profile.campaignStreak += 1;
         this.profile.provinceTodayCount += 1;
         this.profile.weeklyClears += 1;
       }
       if (params.customCoins === undefined) {
-        coinsEarned = params.mode === 'ranked' ? 120 : params.mode === 'puzzle' ? 100 : 80;
+        coinsEarned = params.mode === 'ranked' ? 120 : isCampaign || isEndgame ? 100 : 80;
         coinsEarned += Math.min(params.maxCombo * 15, 90);
       }
       ratingDelta = params.mode === 'ranked' ? 28 + Math.min(this.profile.winStreak * 4, 20) : 0;
@@ -347,7 +355,7 @@ export class Store {
     } else if (params.result === 'loss') {
       this.profile.losses += 1;
       this.profile.winStreak = 0;
-      if (params.mode === 'puzzle') this.profile.campaignStreak = 0;
+      if (isCampaign) this.profile.campaignStreak = 0;
       coinsEarned = params.customCoins ?? 25;
       ratingDelta = params.mode === 'ranked' ? -14 : 0;
       passXpEarned = 18;
@@ -358,7 +366,7 @@ export class Store {
       passXpEarned = 25;
     }
 
-    if (params.puzzleId && params.puzzleStars && params.result === 'win') {
+    if (isCampaign && params.puzzleId && params.puzzleStars && params.result === 'win') {
       const prev = this.profile.puzzleStars[params.puzzleId] ?? 0;
       this.profile.puzzleStars[params.puzzleId] = Math.max(prev, params.puzzleStars);
       if (params.puzzleId > this.profile.highestClearedLevel) {
@@ -366,6 +374,12 @@ export class Store {
       }
       this.recordTaskProgress('puzzle_1', 1);
       this.platform.setUserCloudStorage(this.profile.highestClearedLevel, this.getTotalPuzzleStars());
+    }
+
+    if (isEndgame && params.endgameId && params.endgameStars && params.result === 'win') {
+      const prev = this.profile.endgameStars[params.endgameId] ?? 0;
+      this.profile.endgameStars[params.endgameId] = Math.max(prev, params.endgameStars);
+      this.recordTaskProgress('puzzle_1', 1);
     }
 
     this.profile.coins += coinsEarned;
@@ -379,5 +393,13 @@ export class Store {
 
   getTotalPuzzleStars(): number {
     return Object.values(this.profile.puzzleStars).reduce((a, b) => a + b, 0);
+  }
+
+  getTotalEndgameStars(): number {
+    return Object.values(this.profile.endgameStars).reduce((a, b) => a + b, 0);
+  }
+
+  getClearedEndgameCount(): number {
+    return Object.values(this.profile.endgameStars).filter((s) => s > 0).length;
   }
 }

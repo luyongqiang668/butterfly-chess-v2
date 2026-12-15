@@ -256,14 +256,14 @@
     <aside class="inspector" aria-label="研发与商业化监控面板">
       <div class="panel">
         <div class="panel-head">
-          <h1>蝴蝶棋 · V1.0 冲关版</h1>
+          <h1>蝴蝶棋 · 完整版冲关</h1>
           <span class="badge" id="dev-fps">60 FPS</span>
         </div>
         <div style="margin-bottom:8px;">
           <span class="badge" id="dev-phase-badge">V1.0 ad_enabled=false</span>
         </div>
         <p class="desc">
-          V1.0 推广期默认 <code>ad_enabled = false</code>（零强制广告、自动降级免费/微信分享）。完整实现 3 秒通关演出、30 关节点宝箱、金橘彩蛋与三层排行榜。
+          基础版全面升级为<strong>完整 9v9 冲关模式（30 关）</strong>：融合「天天爱消除」限步目标与「连连看」限时吃子加时；精选 12 关残局独立至「残局挑战」专区；玩法规则收纳于「我的」页面随时查阅。
         </p>
       </div>
 
@@ -283,14 +283,16 @@
 
       <div class="panel">
         <div class="panel-head">
-          <h2>V1.0 / V2.0 与冲关 QA 调试</h2>
+          <h2>冲关 / 残局 / 规则 QA 调试</h2>
         </div>
         <div class="qa-grid">
-          <button class="qa-btn primary" id="qa-open-puzzle" type="button">30 关地图（好友插旗）</button>
+          <button class="qa-btn primary" id="qa-open-puzzle" type="button">30 关完整冲关地图</button>
+          <button class="qa-btn" id="qa-open-endgame" type="button">12 关残局挑战专区</button>
+          <button class="qa-btn" id="qa-open-profile" type="button">我的（规则玩法）</button>
           <button class="qa-btn" id="qa-open-lb" type="button">打开三层排行榜</button>
           <button class="qa-btn" id="qa-toggle-ad" type="button">热切 V2.0 广告态</button>
-          <button class="qa-btn" id="qa-sim-ad-err" type="button">测无广告填充兜底</button>
           <button class="qa-btn" id="qa-unlock-all" type="button">一键解锁 4 套皮肤</button>
+          <button class="qa-btn" id="qa-sim-ad-err" type="button">测无广告填充兜底</button>
           <button class="qa-btn" id="qa-reset" type="button">重置本地存档</button>
         </div>
       </div>
@@ -306,12 +308,12 @@
 
       <div class="panel">
         <div class="panel-head">
-          <h2>同步落地规格验收</h2>
+          <h2>玩法架构说明</h2>
         </div>
         <ul class="spec-list">
-          <li><strong>AdManager 预留</strong>：4 大槽位 + 每日 15 次上限 + 失败自动发奖零卡死</li>
-          <li><strong>3 秒通关闭环</strong>：0.35s 顿帧 → 爆金币 → 红章/充能/指针 → 400ms 切关</li>
-          <li><strong>微信导入</strong>：微信开发者工具打开 <code>dist/minigame/</code></li>
+          <li><strong>完整冲关模式</strong>：30 关完整 9v9 开局（限步吃子 / 限时加时 / 完整 BOSS 歼灭 + 加步延时救场）</li>
+          <li><strong>残局挑战专区</strong>：12 关高光多连跳与困毙残局独立计星</li>
+          <li><strong>极简规则引导</strong>：首次进入零打扰，可在「我的 → 规则玩法」随时查看文案说明</li>
         </ul>
       </div>
     </aside>

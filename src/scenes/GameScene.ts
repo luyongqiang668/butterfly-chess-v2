@@ -6,7 +6,18 @@ import {
 } from '../config/gameSystems';
 import { getThemeById, ThemeId, THEMES } from '../config/themes';
 import { AIDifficulty, chooseAIMove, computeHint } from '../core/ai';
-import { EndgamePuzzle, getPuzzleById, NodeChestReward } from '../core/puzzles';
+import {
+  CampaignLevel,
+  CAPTURE_TIME_BONUS_SEC,
+  COMBO_EXTRA_TIME_BONUS_SEC,
+  computeCampaignStars,
+  getCampaignLevelById,
+  isCampaignGoalMet,
+  isTimedCampaignLevel,
+  RESCUE_EXTRA_SECONDS,
+  RESCUE_EXTRA_TURNS,
+} from '../core/campaign';
+import { EndgamePuzzle, getEndgameById, NodeChestReward } from '../core/puzzles';
 import {
   applyMove,
   cloneState,
@@ -52,6 +63,11 @@ interface BonusSweepState {
   finishWait: number;
 }
 
+interface RescueModalState {
+  reason: 'out_of_turns' | 'timeout';
+  detailText: string;
+}
+
 interface SettlementData {
   result: 'win' | 'loss' | 'draw';
   reasonText: string;
@@ -59,11 +75,10 @@ interface SettlementData {
   starBonus: number;
   streakBonus: number;
   streakCount: number;
-  coinsEarned: number; // current claimed coins
+  coinsEarned: number;
   ratingDelta: number;
   passXpEarned: number;
-  puzzleStars?: 1 | 2 | 3;
-  // Phase 2 Blind-Box Components
+  earnedStars?: 1 | 2 | 3;
   stampBadge: string;
   stampColor: string;
   stampElapsed: number;
@@ -78,7 +93,7 @@ interface SettlementData {
   };
   roulette?: {
     active: boolean;
-    phase: number; // oscillates 0..1..0
+    phase: number;
     lockedMultiplier: number | null;
     claimed: boolean;
   };
@@ -89,15 +104,20 @@ interface SettlementData {
   showPosterModal?: boolean;
 }
 
+type SeamlessTarget =
+  | { kind: 'campaign'; level: CampaignLevel }
+  | { kind: 'endgame'; puzzle: EndgamePuzzle };
+
 export class GameScene implements Scene {
   private ctx: SceneContext;
   private renderer = new BoardRenderer();
   private particles = new ParticleSystem();
   private hits: HitRegion[] = [];
 
-  private mode: GameMode = 'ranked';
+  private mode: GameMode = 'campaign';
   private difficulty: AIDifficulty = 'medium';
-  private puzzle: EndgamePuzzle | null = null;
+  private campaignLevel: CampaignLevel | null = null;
+  private endgame: EndgamePuzzle | null = null;
   private opponentName = '旗鼓相当的棋手';
 
   private state: GameState = createInitialState(1);
@@ -121,20 +141,29 @@ export class GameScene implements Scene {
   private p1TurnsUsed = 0;
   private undosUsed = 0;
 
-  // PRD 3.1 Golden Piece Easter Egg
+  // Campaign step limit & Lianliankan countdown timer
+  private maxTurnsLimit = 0;
+  private timeLimitSec = 0;
+  private timeRemainingSec = 0;
+  private rescueUsedCount = 0;
+  private rescueModal: RescueModalState | null = null;
+  private campaignObjectiveWon = false;
+  private forcedCampaignFailReason: string | null = null;
+
+  // Golden Piece Easter Egg
   private goldenEggNode = -1;
   private goldenEggCaptured = false;
 
-  // PRD 2.1 Phase 1 Hit-Stop, Screen Shake & Bonus Sweep
+  // Phase 1 Hit-Stop, Screen Shake & Bonus Sweep
   private hitStopTimer = 0;
   private shakeTimer = 0;
   private shakeIntensity = 0;
   private bonusSweep: BonusSweepState | null = null;
   private sweptNodes = new Set<number>();
 
-  // PRD 2.3 Phase 3 Seamless Next-Level Transition
+  // Phase 3 Seamless Next-Level Transition
   private scatterPieces: ScatterPieceAnim[] = [];
-  private scatterTargetPuzzle: EndgamePuzzle | null = null;
+  private scatterTarget: SeamlessTarget | null = null;
   private dropInPieces: DropInPieceAnim[] = [];
 
   private showEmoteMenu = false;
@@ -150,10 +179,11 @@ export class GameScene implements Scene {
   }
 
   onEnter(params?: unknown): void {
-    const cfg = (params as GameLaunchConfig | undefined) ?? { mode: 'ranked', difficulty: 'medium' };
+    const cfg = (params as GameLaunchConfig | undefined) ?? { mode: 'ai', difficulty: 'medium' };
     this.mode = cfg.mode;
     this.difficulty = cfg.difficulty ?? 'medium';
-    this.puzzle = cfg.puzzle ?? null;
+    this.campaignLevel = cfg.campaignLevel ?? null;
+    this.endgame = cfg.endgame ?? null;
     this.configureOpponentName();
     this.resetMatch(false);
   }
@@ -165,21 +195,28 @@ export class GameScene implements Scene {
       this.difficulty = this.ctx.store.profile.rating >= 1350 ? 'hard' : 'medium';
     } else if (this.mode === 'ai') {
       this.opponentName =
-        this.difficulty === 'easy'
-          ? 'AI · 入门陪练'
-          : this.difficulty === 'medium'
-            ? 'AI · 进阶智将'
-            : 'AI · 蝴蝶棋圣';
+        this.difficulty === 'rookie'
+          ? 'AI · 新手陪练'
+          : this.difficulty === 'easy'
+            ? 'AI · 入门陪练'
+            : this.difficulty === 'medium'
+              ? 'AI · 进阶智将'
+              : 'AI · 蝴蝶棋圣';
     } else if (this.mode === 'local2p') {
       this.opponentName = '上方玩家（P2）';
-    } else if (this.puzzle) {
-      this.opponentName = `第 ${this.puzzle.id} 关 · ${this.puzzle.title}`;
-      this.difficulty = this.puzzle.aiDifficulty;
+    } else if (this.mode === 'campaign' && this.campaignLevel) {
+      this.opponentName = `第 ${this.campaignLevel.id} 关 · ${this.campaignLevel.title}`;
+      this.difficulty = this.campaignLevel.aiDifficulty;
+    } else if (this.mode === 'endgame' && this.endgame) {
+      this.opponentName = `残局 #${this.endgame.id} · ${this.endgame.title}`;
+      this.difficulty = this.endgame.aiDifficulty;
     }
   }
 
   private resetMatch(withDropInAnim: boolean): void {
-    this.state = createInitialState(1, this.puzzle ? [...this.puzzle.board] : undefined);
+    // Full 9v9 standard board for Campaign, AI, Ranked, Local 2P; custom board ONLY for Endgame Challenge!
+    const customBoard = this.mode === 'endgame' && this.endgame ? [...this.endgame.board] : undefined;
+    this.state = createInitialState(1, customBoard);
     this.initialP1Count = countPieces(this.state.board, 1);
     this.history = [];
     this.selectedNode = -1;
@@ -200,20 +237,38 @@ export class GameScene implements Scene {
     this.bonusSweep = null;
     this.sweptNodes.clear();
     this.scatterPieces = [];
-    this.scatterTargetPuzzle = null;
+    this.scatterTarget = null;
     this.dropInPieces = [];
     this.showEmoteMenu = false;
     this.showSkinQuickBar = false;
     this.activeEmote = null;
     this.settlement = null;
+    this.rescueModal = null;
+    this.rescueUsedCount = 0;
+    this.campaignObjectiveWon = false;
+    this.forcedCampaignFailReason = null;
     this.particles.clear();
 
-    // PRD 3.1 Golden Piece Easter Egg spawn
+    // Configure step limit or countdown timer for full-board campaign
+    if (this.mode === 'campaign' && this.campaignLevel) {
+      this.maxTurnsLimit = this.campaignLevel.maxTurns ?? 0;
+      this.timeLimitSec = this.campaignLevel.timeLimitSec ?? 0;
+      this.timeRemainingSec = this.timeLimitSec;
+    } else {
+      this.maxTurnsLimit = 0;
+      this.timeLimitSec = 0;
+      this.timeRemainingSec = 0;
+    }
+
+    // Golden Piece Easter Egg spawn
     this.goldenEggNode = -1;
     this.goldenEggCaptured = false;
-    if (this.mode === 'puzzle' && this.puzzle) {
+    const forceEgg =
+      (this.mode === 'campaign' && this.campaignLevel?.forceGoldenEgg) ||
+      (this.mode === 'endgame' && this.endgame?.forceGoldenEgg);
+    if (this.mode === 'campaign' || this.mode === 'endgame') {
       const chance = GAME_SYSTEMS.single_level_rewards.golden_piece_egg.spawn_chance;
-      if (this.puzzle.forceGoldenEgg || Math.random() < chance) {
+      if (forceEgg || Math.random() < chance) {
         const enemies: number[] = [];
         for (let i = 0; i < 19; i++) {
           if (this.state.board[i] === 2) enemies.push(i);
@@ -224,7 +279,7 @@ export class GameScene implements Scene {
       }
     }
 
-    // PRD 2.3 Phase 3: Staggered 400ms rain-drop entry (25ms stagger per piece)
+    // Staggered 400ms rain-drop entry
     if (withDropInAnim) {
       const cfg = GAME_SYSTEMS.victory_juice_sequence.phase_3_seamless_next_level;
       const staggerSec = cfg.piece_drop_stagger_ms / 1000;
@@ -251,12 +306,11 @@ export class GameScene implements Scene {
     this.ctx.analytics.track('game_start', {
       mode: this.mode,
       skin_id: this.ctx.store.profile.selectedTheme,
-      puzzle_id: this.puzzle ? this.puzzle.id : 0,
+      puzzle_id: this.campaignLevel?.id ?? this.endgame?.id ?? 0,
     });
   }
 
-  private startSeamlessNextLevel(nextPuzzle: EndgamePuzzle): void {
-    // Phase 3a: Scatter existing pieces outward to left & right sides (no Lobby jump, no black loading!)
+  private startSeamlessTransition(target: SeamlessTarget): void {
     const out: ScatterPieceAnim[] = [];
     for (let i = 0; i < 19; i++) {
       const cell = this.state.board[i];
@@ -274,23 +328,33 @@ export class GameScene implements Scene {
     }
 
     this.settlement = null;
+    this.rescueModal = null;
     this.bonusSweep = null;
     this.sweptNodes.clear();
     this.particles.clear();
-    this.puzzle = nextPuzzle;
+    if (target.kind === 'campaign') {
+      this.mode = 'campaign';
+      this.campaignLevel = target.level;
+      this.endgame = null;
+    } else {
+      this.mode = 'endgame';
+      this.endgame = target.puzzle;
+      this.campaignLevel = null;
+    }
     this.configureOpponentName();
 
     if (out.length > 0) {
       this.scatterPieces = out;
-      this.scatterTargetPuzzle = nextPuzzle;
+      this.scatterTarget = target;
     } else {
       this.resetMatch(true);
     }
   }
 
   private isHumanTurn(): boolean {
-    if (this.state.status !== 'playing') return false;
-    if (this.bonusSweep || this.scatterPieces.length > 0 || this.dropInPieces.length > 0) return false;
+    if (this.state.status !== 'playing' || this.campaignObjectiveWon) return false;
+    if (this.rescueModal || this.settlement || this.bonusSweep) return false;
+    if (this.scatterPieces.length > 0 || this.dropInPieces.length > 0) return false;
     if (this.mode === 'local2p') return true;
     return this.state.currentPlayer === 1;
   }
@@ -306,15 +370,23 @@ export class GameScene implements Scene {
     this.hintPath = null;
     this.drag = null;
 
-    // Detect PRD 2.1 Finishing Blow before landing so we trigger 0.35s slow-motion hit-stop!
+    // Detect Finishing Blow (board win OR campaign target reached on last step!)
     let isFinishingBlow = false;
     if (player === 1) {
       try {
         const preview = applyMove(this.state, action);
-        if (
-          preview.nextState.status === 'p1_win_annihilation' ||
-          preview.nextState.status === 'p1_win_stalemate'
-        ) {
+        const pWinner = getWinner(preview.nextState.status);
+        const nextMaxCombo = Math.max(this.matchMaxCombo, preview.comboCount);
+        const goalMet =
+          this.mode === 'campaign' &&
+          this.campaignLevel !== null &&
+          !preview.comboContinued &&
+          isCampaignGoalMet(this.campaignLevel, {
+            p1Captured: preview.nextState.p1Captured,
+            maxCombo: nextMaxCombo,
+            winner: pWinner,
+          });
+        if (pWinner === 1 || goalMet) {
           isFinishingBlow = true;
           this.hitStopTimer =
             GAME_SYSTEMS.victory_juice_sequence.phase_1_finishing_blow.slow_motion_duration_ms / 1000;
@@ -370,13 +442,32 @@ export class GameScene implements Scene {
       this.ctx.audio.playCapture(res.comboCount, theme.captureSoundStyle);
       this.ctx.platform.vibrateShort(res.comboCount >= 2 ? 'heavy' : 'medium');
 
-      // Check PRD 3.1 Golden Piece Easter Egg jump-capture!
+      // Lianliankan time bonus on capture in timed campaign stages!
+      if (
+        mover === 1 &&
+        this.mode === 'campaign' &&
+        this.campaignLevel &&
+        isTimedCampaignLevel(this.campaignLevel)
+      ) {
+        const bonusSec =
+          CAPTURE_TIME_BONUS_SEC + (res.comboCount >= 2 ? COMBO_EXTRA_TIME_BONUS_SEC : 0);
+        this.timeRemainingSec = Math.min(this.timeLimitSec + 45, this.timeRemainingSec + bonusSec);
+        this.particles.spawnFloatingNotice(
+          this.boardOffsetX + capCoord.x,
+          this.boardOffsetY + capCoord.y - 30,
+          res.comboCount >= 2 ? `+${bonusSec}秒 连跳加时!` : `+${bonusSec}秒`,
+          '#6EE7B7',
+          '#065F46'
+        );
+      }
+
+      // Golden Piece Easter Egg jump-capture
       if (mover === 1 && action.captured === this.goldenEggNode) {
         this.goldenEggCaptured = true;
         this.goldenEggNode = -1;
         this.particles.spawnFloatingNotice(
           this.boardOffsetX + capCoord.x,
-          this.boardOffsetY + capCoord.y - 44,
+          this.boardOffsetY + capCoord.y - 62,
           '捕获金橘宝箱子!',
           '#FFE066',
           '#8A4B00'
@@ -407,10 +498,27 @@ export class GameScene implements Scene {
       this.legalMoves = getLegalMovesForPiece(this.state, this.selectedNode);
     }
 
-    // Check game end
+    // 1. Check Campaign Objective Completion (full 9v9 target reached!)
+    const winner = getWinner(this.state.status);
+    if (
+      this.mode === 'campaign' &&
+      this.campaignLevel &&
+      (winner === 1 ||
+        (!res.comboContinued &&
+          isCampaignGoalMet(this.campaignLevel, {
+            p1Captured: this.state.p1Captured,
+            maxCombo: this.matchMaxCombo,
+            winner,
+          })))
+    ) {
+      this.campaignObjectiveWon = true;
+      this.triggerPhase1VictoryJuice(action.to);
+      return;
+    }
+
+    // 2. Check standard board game end (annihilation / stalemate / draw)
     if (this.state.status !== 'playing') {
-      const winner = getWinner(this.state.status);
-      if (winner === 1 && (wasFinishing || this.mode === 'puzzle')) {
+      if (winner === 1 && (wasFinishing || this.mode === 'endgame')) {
         this.triggerPhase1VictoryJuice(action.to);
       } else {
         this.finishMatch();
@@ -418,30 +526,63 @@ export class GameScene implements Scene {
       return;
     }
 
+    // 3. Check Campaign Step Limit exhaustion (Tiantian Aixiaochu "+5步" rescue!)
+    if (
+      this.mode === 'campaign' &&
+      this.campaignLevel &&
+      !isTimedCampaignLevel(this.campaignLevel) &&
+      this.maxTurnsLimit > 0 &&
+      mover === 1 &&
+      !res.comboContinued &&
+      this.p1TurnsUsed >= this.maxTurnsLimit
+    ) {
+      this.openRescueOrFail('out_of_turns');
+      return;
+    }
+
     if (!this.isHumanTurn() && this.aiQueue.length === 0) {
-      this.aiTimer = 0.4;
+      this.aiTimer = 0.38;
     } else if (!this.isHumanTurn() && this.aiQueue.length > 0) {
-      this.aiTimer = 0.26;
+      this.aiTimer = 0.24;
     }
   }
 
-  /**
-   * PRD 2.1 Phase 1 (0.0s ~ 1.2s): Dual heavy haptics + Screen shake + Full-screen VFX + Bonus Sweep coins!
-   */
+  private openRescueOrFail(reason: 'out_of_turns' | 'timeout'): void {
+    const lv = this.campaignLevel;
+    let detailText = '再加把劲就能拿下本关！';
+    if (lv) {
+      if (lv.goalType === 'capture_target' || lv.goalType === 'timed_capture') {
+        const remCap = Math.max(0, (lv.targetCaptures ?? 4) - this.state.p1Captured);
+        const needCombo = lv.minCombo && this.matchMaxCombo < lv.minCombo;
+        if (remCap > 0 && needCombo) detailText = `还差吃 ${remCap} 子并打出 ${lv.minCombo} 连跳即可过关`;
+        else if (remCap > 0) detailText = `还差吃掉 ${remCap} 枚敌子即可过关！`;
+        else if (needCombo) detailText = `吃子已达标，还差 1 次 ${lv.minCombo} 连跳即可过关！`;
+      } else {
+        const enemyLeft = countPieces(this.state.board, 2);
+        detailText = `对手仅剩 ${enemyLeft} 枚棋子，马上就能全歼！`;
+      }
+    }
+
+    if (this.rescueUsedCount < 2) {
+      this.rescueModal = { reason, detailText };
+      this.ctx.audio.playDefeat();
+    } else {
+      this.forcedCampaignFailReason = reason === 'timeout' ? '倒计时结束 · 挑战惜败' : '步数耗尽 · 挑战惜败';
+      this.finishMatch();
+    }
+  }
+
   private triggerPhase1VictoryJuice(finishingNode: number): void {
     const p1Cfg = GAME_SYSTEMS.victory_juice_sequence.phase_1_finishing_blow;
     const theme = getThemeById(this.ctx.store.profile.selectedTheme);
     const coord = NODES[finishingNode];
 
-    // Screen Shake
     this.shakeTimer = 0.34;
     this.shakeIntensity = p1Cfg.screen_shake_intensity;
 
-    // Dual heavy haptic pattern: heavy -> 80ms -> heavy
     this.ctx.platform.vibrateShort('heavy');
     setTimeout(() => this.ctx.platform.vibrateShort('heavy'), 80);
 
-    // Full-screen celebration particle burst
     const shape = theme.id === 'guochao' ? 'petal' : theme.id === 'pet' ? 'star' : 'circle';
     this.particles.spawnFullScreenCelebration(
       this.boardOffsetX + coord.x,
@@ -450,18 +591,19 @@ export class GameScene implements Scene {
       shape
     );
 
-    // Bonus Sweep: collect surviving Player 1 pieces to sequentially explode into flying coins!
     const survivors: number[] = [];
     for (let i = 0; i < 19; i++) {
       if (this.state.board[i] === 1) survivors.push(i);
     }
 
-    if (p1Cfg.surviving_pieces_to_coins.enabled && survivors.length > 0) {
+    // Cap bonus sweep burst to at most 5 coins so full 9v9 clears stay snappy (~0.8s)!
+    const sweepNodes = survivors.slice(0, 5);
+    if (p1Cfg.surviving_pieces_to_coins.enabled && sweepNodes.length > 0) {
       this.bonusSweep = {
-        remainingNodes: survivors,
+        remainingNodes: sweepNodes,
         timer: 0.08,
         poppedCount: 0,
-        finishWait: 0.42,
+        finishWait: 0.36,
       };
     } else {
       this.finishMatch();
@@ -473,7 +615,18 @@ export class GameScene implements Scene {
     let result: 'win' | 'loss' | 'draw' = 'draw';
     let reasonText = '双方握手言和';
 
-    if (this.mode === 'local2p') {
+    if (this.forcedCampaignFailReason) {
+      result = 'loss';
+      reasonText = this.forcedCampaignFailReason;
+    } else if (this.campaignObjectiveWon) {
+      result = 'win';
+      reasonText =
+        winner === 1
+          ? this.state.status === 'p1_win_stalemate'
+            ? '绝妙围堵 · 困毙大胜！'
+            : '清屏处决 · 完胜通关！'
+          : '目标达成 · 爽快过关！';
+    } else if (this.mode === 'local2p') {
       result = winner === 'draw' ? 'draw' : 'win';
       if (winner === 1) reasonText = '下方玩家（P1）获胜！';
       else if (winner === 2) reasonText = '上方玩家（P2）获胜！';
@@ -500,28 +653,39 @@ export class GameScene implements Scene {
     const playerLeft = countPieces(this.state.board, 1);
     const playerLost = Math.max(0, this.initialP1Count - playerLeft);
 
-    // PRD 3.1 Star Rating Criteria:
-    // 3★: turns <= par_steps && undosUsed === 0
-    // 2★: turns <= par_steps + 2
-    // 1★: clear
-    let puzzleStars: 1 | 2 | 3 | undefined;
-    if (this.puzzle && result === 'win') {
-      if (this.p1TurnsUsed <= this.puzzle.parTurns && this.undosUsed === 0) puzzleStars = 3;
-      else if (this.p1TurnsUsed <= this.puzzle.parTurns + 2) puzzleStars = 2;
-      else puzzleStars = 1;
+    // Compute Stars for Campaign (step/time remaining) or Endgame (parTurns)
+    let earnedStars: 1 | 2 | 3 | undefined;
+    if (this.mode === 'campaign' && this.campaignLevel && result === 'win') {
+      const remainingTurns = Math.max(0, this.maxTurnsLimit - this.p1TurnsUsed);
+      earnedStars = computeCampaignStars(this.campaignLevel, {
+        remainingTurns,
+        remainingSec: Math.ceil(this.timeRemainingSec),
+        undosUsed: this.undosUsed,
+      });
+    } else if (this.mode === 'endgame' && this.endgame && result === 'win') {
+      if (this.p1TurnsUsed <= this.endgame.parTurns && this.undosUsed === 0) earnedStars = 3;
+      else if (this.p1TurnsUsed <= this.endgame.parTurns + 2) earnedStars = 2;
+      else earnedStars = 1;
     }
 
-    // PRD 3.1 Base Formula (Roulette Multiplier starts at 1 until player stops pointer!)
-    const baseCoins = this.puzzle ? this.puzzle.baseCoins : result === 'win' ? 100 : 25;
+    const baseCoins =
+      this.mode === 'campaign' && this.campaignLevel
+        ? this.campaignLevel.baseCoins
+        : this.mode === 'endgame' && this.endgame
+          ? this.endgame.baseCoins
+          : result === 'win'
+            ? 100
+            : 25;
+
     const nextStreak =
-      this.mode === 'puzzle' && result === 'win' ? this.ctx.store.profile.campaignStreak + 1 : 0;
+      this.mode === 'campaign' && result === 'win' ? this.ctx.store.profile.campaignStreak + 1 : 0;
 
     const rewardCalc =
-      result === 'win' && puzzleStars
+      result === 'win' && earnedStars
         ? computeLevelRewardCoins({
             baseCoins,
-            stars: puzzleStars,
-            winStreak: nextStreak,
+            stars: earnedStars,
+            winStreak: this.mode === 'campaign' ? nextStreak : 1,
             rouletteMultiplier: 1,
           })
         : { starBonus: 0, streakBonus: 0, baseSubtotal: baseCoins, totalCoins: baseCoins };
@@ -530,12 +694,13 @@ export class GameScene implements Scene {
       mode: this.mode,
       result,
       maxCombo: this.matchMaxCombo,
-      puzzleId: this.puzzle?.id,
-      puzzleStars,
-      customCoins: this.mode === 'puzzle' ? rewardCalc.totalCoins : undefined,
+      puzzleId: this.mode === 'campaign' ? this.campaignLevel?.id : undefined,
+      puzzleStars: this.mode === 'campaign' ? earnedStars : undefined,
+      endgameId: this.mode === 'endgame' ? this.endgame?.id : undefined,
+      endgameStars: this.mode === 'endgame' ? earnedStars : undefined,
+      customCoins: this.mode === 'campaign' || this.mode === 'endgame' ? rewardCalc.totalCoins : undefined,
     });
 
-    // Dynamic Stamp (PRD 2.2)
     const stamp =
       result === 'win'
         ? evaluateVictoryStamp({
@@ -546,9 +711,8 @@ export class GameScene implements Scene {
           })
         : { badge: result === 'draw' ? '势均力敌·握手言和' : '再接再厉·卷土重来', color: '#8C7A6B' };
 
-    // Skin Silhouette Charge Bar (+12% per win, PRD 2.2)
     let skinCharge: SettlementData['skinCharge'];
-    if (result === 'win' && this.mode === 'puzzle') {
+    if (result === 'win' && this.mode === 'campaign') {
       const ch = this.ctx.store.advanceSkinCharge();
       skinCharge = {
         ...ch,
@@ -559,7 +723,6 @@ export class GameScene implements Scene {
       this.ctx.audio.playChargeRise();
     }
 
-    // Golden Piece Easter Egg Drop (PRD 3.1)
     let goldenEggRewardText: string | undefined;
     if (result === 'win' && this.goldenEggCaptured) {
       if (Math.random() < 0.5) {
@@ -573,17 +736,15 @@ export class GameScene implements Scene {
       }
     }
 
-    // Node Chest Claim (Lv.5, 10, 15, 20, 25, 30)
     let chestClaimed: NodeChestReward | undefined;
-    if (result === 'win' && this.puzzle?.chest) {
-      if (this.ctx.store.claimNodeChest(this.puzzle.id, this.puzzle.chest)) {
-        chestClaimed = this.puzzle.chest;
+    if (result === 'win' && this.mode === 'campaign' && this.campaignLevel?.chest) {
+      if (this.ctx.store.claimNodeChest(this.campaignLevel.id, this.campaignLevel.chest)) {
+        chestClaimed = this.campaignLevel.chest;
       }
     }
 
-    // Friend Overtake Detection (PRD 4.2)
     let overtakenFriendName: string | undefined;
-    if (result === 'win' && this.mode === 'puzzle') {
+    if (result === 'win' && this.mode === 'campaign') {
       const fr = this.ctx.leaderboard.detectOvertakenFriend(
         matchRes.prevHighestLevel,
         this.ctx.store.profile.highestClearedLevel
@@ -591,9 +752,8 @@ export class GameScene implements Scene {
       if (fr) overtakenFriendName = fr.nickname;
     }
 
-    // Province contribution note (PRD 4.2)
     const provinceNote =
-      result === 'win' && this.mode === 'puzzle'
+      result === 'win' && this.mode === 'campaign'
         ? `今日为 ${this.ctx.store.profile.province}队 贡献 +1 关（累计 +${this.ctx.store.profile.provinceTodayCount} 关）`
         : undefined;
 
@@ -620,7 +780,7 @@ export class GameScene implements Scene {
       coinsEarned: matchRes.coinsEarned,
       ratingDelta: matchRes.ratingDelta,
       passXpEarned: matchRes.passXpEarned,
-      puzzleStars,
+      earnedStars,
       stampBadge: stamp.badge,
       stampColor: stamp.color,
       stampElapsed: 0,
@@ -640,7 +800,7 @@ export class GameScene implements Scene {
 
   private getCurrentRouletteMultiplier(phase: number): number {
     const mults = GAME_SYSTEMS.victory_juice_sequence.phase_2_settlement_pop.roulette_multipliers;
-    const pos = 0.5 - 0.5 * Math.cos(phase * Math.PI * 2); // smooth 0..1..0 pendulum
+    const pos = 0.5 - 0.5 * Math.cos(phase * Math.PI * 2);
     const idx = Math.min(mults.length - 1, Math.floor(pos * mults.length));
     return mults[idx] ?? 2;
   }
@@ -657,7 +817,6 @@ export class GameScene implements Scene {
       this.shakeTimer = Math.max(0, this.shakeTimer - dt);
     }
 
-    // Phase 3a: Outgoing Scatter Animation
     if (this.scatterPieces.length > 0) {
       let done = true;
       for (const sp of this.scatterPieces) {
@@ -665,11 +824,19 @@ export class GameScene implements Scene {
         if (sp.progress < 1) done = false;
       }
       if (done) {
-        const next = this.scatterTargetPuzzle;
+        const next = this.scatterTarget;
         this.scatterPieces = [];
-        this.scatterTargetPuzzle = null;
+        this.scatterTarget = null;
         if (next) {
-          this.puzzle = next;
+          if (next.kind === 'campaign') {
+            this.mode = 'campaign';
+            this.campaignLevel = next.level;
+            this.endgame = null;
+          } else {
+            this.mode = 'endgame';
+            this.endgame = next.puzzle;
+            this.campaignLevel = null;
+          }
           this.configureOpponentName();
         }
         this.resetMatch(true);
@@ -677,7 +844,6 @@ export class GameScene implements Scene {
       return;
     }
 
-    // Phase 3b: Incoming Staggered Rain-Drop Animation (400ms, 25ms stagger)
     if (this.dropInPieces.length > 0) {
       let allLanded = true;
       this.dropInPieces.forEach((dp, idx) => {
@@ -689,13 +855,10 @@ export class GameScene implements Scene {
         }
         if (localT < 1) allLanded = false;
       });
-      if (allLanded) {
-        this.dropInPieces = [];
-      }
+      if (allLanded) this.dropInPieces = [];
       return;
     }
 
-    // Phase 1 Bonus Sweep: surviving pieces explode into gold coins every 120ms!
     if (this.bonusSweep) {
       const cfg = GAME_SYSTEMS.victory_juice_sequence.phase_1_finishing_blow.surviving_pieces_to_coins;
       const intervalSec = cfg.interval_ms / 1000;
@@ -727,7 +890,8 @@ export class GameScene implements Scene {
       return;
     }
 
-    // Phase 2 Settlement Animations (Stamp slam, Skin charge fill, Roulette oscillation)
+    if (this.rescueModal) return;
+
     if (this.settlement) {
       this.settlement.stampElapsed += dt;
       if (!this.settlement.stampThudPlayed && this.settlement.stampElapsed >= 0.14) {
@@ -746,7 +910,25 @@ export class GameScene implements Scene {
       return;
     }
 
-    // Piece flight animation (with PRD 2.1 Hit-Stop 0.3x time scale on finishing blow!)
+    // Lianliankan Countdown Timer (pauses if rules guide modal is open)
+    if (
+      this.mode === 'campaign' &&
+      this.campaignLevel &&
+      isTimedCampaignLevel(this.campaignLevel) &&
+      this.state.status === 'playing' &&
+      !this.campaignObjectiveWon &&
+      !this.ctx.isRulesGuideOpen()
+    ) {
+      this.timeRemainingSec = Math.max(0, this.timeRemainingSec - dt);
+      if (this.timeRemainingSec <= 0) {
+        this.flight = null;
+        this.pendingMove = null;
+        this.aiQueue = [];
+        this.openRescueOrFail('timeout');
+        return;
+      }
+    }
+
     if (this.flight) {
       let timeScale = 1.0;
       if (this.flight.isFinishingBlow && this.hitStopTimer > 0) {
@@ -762,7 +944,7 @@ export class GameScene implements Scene {
     }
 
     // AI Turn Execution
-    if (!this.isHumanTurn() && this.state.status === 'playing') {
+    if (!this.isHumanTurn() && this.state.status === 'playing' && !this.campaignObjectiveWon) {
       this.aiTimer -= dt;
       if (this.aiTimer <= 0) {
         if (this.aiQueue.length === 0) {
@@ -791,7 +973,6 @@ export class GameScene implements Scene {
     c.fillStyle = bg;
     c.fillRect(0, 0, viewW, viewH);
 
-    // Apply decaying Screen Shake transform (PRD 2.1)
     let shakeX = 0;
     let shakeY = 0;
     if (this.shakeTimer > 0) {
@@ -801,14 +982,13 @@ export class GameScene implements Scene {
     }
 
     this.boardOffsetX = (viewW - BOARD_BOX_WIDTH) / 2;
-    this.boardOffsetY = Math.max(208, Math.round((viewH - BOARD_BOX_HEIGHT) / 2) - 24);
+    this.boardOffsetY = Math.max(212, Math.round((viewH - BOARD_BOX_HEIGHT) / 2) - 22);
 
     c.save();
     c.translate(shakeX, shakeY);
 
-    this.renderTopHud(c, viewW, theme);
+    this.renderTopHud(c, viewW, theme, timeSec);
 
-    // Compute Phase 1 Hit-Stop Spotlight coordinate
     let spotlight: { x: number; y: number; dimAlpha: number } | null = null;
     if (this.flight?.isFinishingBlow) {
       const a = NODES[this.flight.fromNode];
@@ -833,7 +1013,7 @@ export class GameScene implements Scene {
       hintPath: this.hintPath,
       flight: this.flight,
       drag: this.drag,
-      showNodeIds: Boolean(this.puzzle),
+      showNodeIds: false,
       goldenEggNode: this.goldenEggNode,
       sweptNodes: this.sweptNodes,
       finishingSpotlight: spotlight,
@@ -864,6 +1044,10 @@ export class GameScene implements Scene {
 
     c.restore();
 
+    if (this.rescueModal) {
+      this.renderRescueModal(c, viewW, viewH, pal);
+    }
+
     if (this.settlement) {
       if (this.settlement.showPosterModal) {
         this.renderGraduationPoster(c, viewW, viewH, theme);
@@ -873,64 +1057,176 @@ export class GameScene implements Scene {
     }
   }
 
-  private renderTopHud(c: CanvasRenderingContext2D, viewW: number, theme: ReturnType<typeof getThemeById>): void {
+  private renderTopHud(
+    c: CanvasRenderingContext2D,
+    viewW: number,
+    theme: ReturnType<typeof getThemeById>,
+    timeSec: number
+  ): void {
     const pal = theme.palette;
     const profile = this.ctx.store.profile;
     const p2Count = countPieces(this.state.board, 2);
     const isP2Turn = this.state.currentPlayer === 2 && this.state.status === 'playing';
 
-    const backRect = { x: 28, y: 38, w: 112, h: 54 };
-    drawCard(c, backRect.x, backRect.y, backRect.w, backRect.h, 27, pal.cardBg, 'rgba(130,90,50,0.18)', true);
+    const backRect = { x: 28, y: 36, w: 110, h: 52 };
+    drawCard(c, backRect.x, backRect.y, backRect.w, backRect.h, 26, pal.cardBg, 'rgba(130,90,50,0.18)', true);
     c.save();
     c.fillStyle = pal.textPrimary;
-    c.font = '800 23px "PingFang SC", sans-serif';
+    c.font = '800 22px "PingFang SC", sans-serif';
     c.textAlign = 'center';
     c.textBaseline = 'middle';
-    c.fillText(this.mode === 'puzzle' ? '‹ 地图' : '‹ 大厅', backRect.x + 56, backRect.y + 28);
+    const backText = this.mode === 'campaign' ? '‹ 地图' : this.mode === 'endgame' ? '‹ 残局' : '‹ 大厅';
+    c.fillText(backText, backRect.x + 55, backRect.y + 27);
     c.restore();
     this.hits.push({
       id: 'back_nav',
       rect: backRect,
       onTap: () => {
         this.ctx.audio.playTap();
-        // PRD 2.2: quitting mid-level resets campaign win streak!
-        if (this.mode === 'puzzle' && this.state.status === 'playing' && this.state.turnCount > 0) {
+        if (this.mode === 'campaign' && this.state.status === 'playing' && this.state.turnCount > 0) {
           this.ctx.store.resetCampaignStreak();
         }
-        this.ctx.navigate(this.mode === 'puzzle' ? 'puzzles' : 'lobby');
+        this.ctx.navigate(this.mode === 'campaign' ? 'puzzles' : this.mode === 'endgame' ? 'endgames' : 'lobby');
       },
     });
 
-    // Center Turn + Streak Pill
+    // Center Mode Pill
     const streakTag =
-      this.mode === 'puzzle' && profile.campaignStreak >= 2
-        ? ` · 🔥${profile.campaignStreak}连胜`
-        : '';
+      this.mode === 'campaign' && profile.campaignStreak >= 2 ? ` · 🔥${profile.campaignStreak}连胜` : '';
     const modeLabel =
       this.mode === 'ranked'
         ? '1v1 排位赛'
         : this.mode === 'ai'
-          ? 'AI 人机对战'
+          ? 'AI 自由对战'
           : this.mode === 'local2p'
             ? '好友同屏'
-            : `第${this.puzzle?.id}关${this.puzzle?.isBoss ? ' BOSS' : ''}`;
+            : this.mode === 'endgame'
+              ? `残局 #${this.endgame?.id}`
+              : `第${this.campaignLevel?.id}关${this.campaignLevel?.isBoss ? ' BOSS' : ''}`;
+
     drawPill(
       c,
-      viewW / 2 - 140,
-      42,
-      280,
+      152,
+      39,
+      292,
       46,
-      `${modeLabel} · 第${this.state.turnCount + 1}步${streakTag}`,
+      `${modeLabel}${streakTag || ` · 第${this.p1TurnsUsed + 1}步`}`,
       'rgba(74, 47, 27, 0.1)',
       pal.textPrimary,
       19
     );
 
-    // Top-right Coin counter (Target destination for Bonus Sweep flying coins!)
-    drawPill(c, viewW - 182, 42, 154, 46, `¥ ${profile.coins}`, 'rgba(242, 178, 51, 0.22)', '#8A5400', 21);
+    // Inline restart button in top bar
+    const restartTopRect = { x: 458, y: 39, w: 94, h: 46 };
+    drawPill(c, restartTopRect.x, restartTopRect.y, restartTopRect.w, restartTopRect.h, '重开', 'rgba(130,90,50,0.14)', pal.textPrimary, 19);
+    this.hits.push({
+      id: 'restart_inline',
+      rect: restartTopRect,
+      onTap: () => {
+        this.ctx.audio.playTap();
+        this.resetMatch(false);
+        this.ctx.showToast('本关已重置');
+      },
+    });
 
-    // Opponent Strip
-    const cardY = 108;
+    // Top-right Coin counter
+    drawPill(c, viewW - 182, 39, 154, 46, `¥ ${profile.coins}`, 'rgba(242, 178, 51, 0.22)', '#8A5400', 21);
+
+    // Row 2: Mission Bar for Full-Board Campaign (Tiantian Aixiaochu / Lianliankan style!)
+    const cardY = 102;
+    if (this.mode === 'campaign' && this.campaignLevel) {
+      const lv = this.campaignLevel;
+      drawCard(
+        c,
+        28,
+        cardY,
+        viewW - 56,
+        96,
+        26,
+        pal.cardBg,
+        isP2Turn ? theme.topRingColor : 'rgba(130,90,50,0.18)',
+        true
+      );
+
+      // Left: Goal Progress
+      const isCaptureGoal = lv.goalType === 'capture_target' || lv.goalType === 'timed_capture';
+      const targetN = lv.targetCaptures ?? 9;
+      const doneN = Math.min(targetN, this.state.p1Captured);
+      const goalPct = isCaptureGoal ? doneN / Math.max(1, targetN) : (9 - p2Count) / 9;
+
+      c.save();
+      c.textAlign = 'left';
+      c.fillStyle = pal.textPrimary;
+      c.font = '900 23px "PingFang SC", sans-serif';
+      const goalTitle = isCaptureGoal
+        ? `🎯 吃子目标：${doneN} / ${targetN}`
+        : `⚔️ 全歼目标：敌剩 ${p2Count} / 9 子`;
+      c.fillText(goalTitle, 52, cardY + 33);
+
+      // Optional combo sub-goal or golden egg status
+      c.fillStyle = pal.textSecondary;
+      c.font = '700 18px "PingFang SC", sans-serif';
+      if (lv.minCombo) {
+        const comboDone = this.matchMaxCombo >= lv.minCombo;
+        c.fillStyle = comboDone ? '#248250' : '#C84B28';
+        c.fillText(comboDone ? `✓ 已达成 ${lv.minCombo} 连跳` : `🔥 需打出 ${lv.minCombo} 连跳`, 52, cardY + 62);
+      } else if (isP2Turn) {
+        c.fillStyle = theme.topRingColor;
+        c.fillText('对手正在落子…', 52, cardY + 62);
+      } else {
+        c.fillText(
+          this.goldenEggNode >= 0 ? '🍊 含金橘彩蛋 · 跳吃掉奖励' : `${lv.title} · 完整 9v9`,
+          52,
+          cardY + 62
+        );
+      }
+      c.restore();
+
+      drawProgressBar(c, 52, cardY + 74, 340, 12, goalPct, 'rgba(130,90,50,0.14)', '#F4B400', '#E25B3B');
+
+      // Right: Step Counter Pill (Tiantian Aixiaochu) OR Countdown Bar (Lianliankan)
+      if (isTimedCampaignLevel(lv)) {
+        const sec = Math.ceil(this.timeRemainingSec);
+        const mins = Math.floor(sec / 60);
+        const remS = sec % 60;
+        const timeStr = `${String(mins).padStart(2, '0')}:${String(remS).padStart(2, '0')}`;
+        const ratio = Math.min(1, this.timeRemainingSec / Math.max(1, this.timeLimitSec));
+        const urgent = sec <= 15;
+        const barColor1 = urgent ? '#E63946' : sec <= 30 ? '#F59E0B' : '#34C77B';
+        const barColor2 = urgent ? '#B91C1C' : sec <= 30 ? '#D97706' : '#248250';
+
+        c.save();
+        c.textAlign = 'right';
+        c.fillStyle = urgent && Math.floor(timeSec * 4) % 2 === 0 ? '#D92D20' : pal.textPrimary;
+        c.font = '900 30px "PingFang SC", sans-serif';
+        c.fillText(`⏱ ${timeStr}`, viewW - 50, cardY + 36);
+        c.fillStyle = pal.textSecondary;
+        c.font = '600 16px "PingFang SC", sans-serif';
+        c.fillText(`吃子+${CAPTURE_TIME_BONUS_SEC}s · 3★≥${lv.star3Threshold}s`, viewW - 50, cardY + 62);
+        c.restore();
+
+        drawProgressBar(c, viewW - 280, cardY + 72, 230, 14, ratio, 'rgba(130,90,50,0.16)', barColor1, barColor2);
+      } else {
+        const remTurns = Math.max(0, this.maxTurnsLimit - this.p1TurnsUsed);
+        const urgent = remTurns <= 3;
+        const boxW = 200;
+        const boxX = viewW - 46 - boxW;
+        const pulseBg = urgent && Math.floor(timeSec * 4) % 2 === 0 ? '#D92D20' : urgent ? '#E8534A' : '#EF6D45';
+        drawCard(c, boxX, cardY + 12, boxW, 72, 20, pulseBg, 'rgba(255,255,255,0.3)', false);
+        c.save();
+        c.textAlign = 'center';
+        c.fillStyle = '#FFFFFF';
+        c.font = '900 30px "PingFang SC", sans-serif';
+        c.fillText(`余 ${remTurns} 步`, boxX + boxW / 2, cardY + 41);
+        c.fillStyle = 'rgba(255, 250, 240, 0.9)';
+        c.font = '700 16px "PingFang SC", sans-serif';
+        c.fillText(`3★需剩 ≥${lv.star3Threshold} 步`, boxX + boxW / 2, cardY + 68);
+        c.restore();
+      }
+      return;
+    }
+
+    // Opponent Strip for Endgame Challenge / AI / Ranked / Local 2P
     drawCard(
       c,
       30,
@@ -955,10 +1251,11 @@ export class GameScene implements Scene {
     c.fillText(this.opponentName, 124, cardY + 34);
     c.fillStyle = pal.textSecondary;
     c.font = '600 19px "PingFang SC", sans-serif';
-    const sub = this.puzzle
-      ? `${this.puzzle.subtitle}${this.goldenEggNode >= 0 ? ' · 含金橘彩蛋' : ''}`
-      : `阵营：${theme.topName} · 剩余 ${p2Count} 子`;
-    c.fillText(sub.length > 23 ? sub.slice(0, 23) + '…' : sub, 124, cardY + 64);
+    const sub =
+      this.mode === 'endgame' && this.endgame
+        ? `${this.endgame.subtitle}${this.goldenEggNode >= 0 ? ' · 含金橘彩蛋' : ''}`
+        : `阵营：${theme.topName} · 剩余 ${p2Count} 子`;
+    c.fillText(sub.length > 24 ? sub.slice(0, 24) + '…' : sub, 124, cardY + 64);
     c.restore();
 
     if (isP2Turn) {
@@ -973,18 +1270,8 @@ export class GameScene implements Scene {
         '#FFFFFF',
         19
       );
-    } else {
-      const restartRect = { x: viewW - 152, y: cardY + 21, w: 104, h: 44 };
-      drawPill(c, restartRect.x, restartRect.y, restartRect.w, restartRect.h, '重开本关', 'rgba(130,90,50,0.14)', pal.textPrimary, 19);
-      this.hits.push({
-        id: 'restart_inline',
-        rect: restartRect,
-        onTap: () => {
-          this.ctx.audio.playTap();
-          this.resetMatch(false);
-          this.ctx.showToast('本关已重置');
-        },
-      });
+    } else if (this.mode === 'endgame' && this.endgame) {
+      drawPill(c, viewW - 196, cardY + 21, 148, 44, `三星≤${this.endgame.parTurns}步`, '#7E4CC4', '#FFFFFF', 19);
     }
   }
 
@@ -997,15 +1284,15 @@ export class GameScene implements Scene {
     const pal = theme.palette;
     const profile = this.ctx.store.profile;
     const p1Count = countPieces(this.state.board, 1);
-    const isP1Turn = this.state.currentPlayer === 1 && this.state.status === 'playing';
-    const hudY = Math.min(viewH - 228, this.boardOffsetY + BOARD_BOX_HEIGHT + 12);
+    const isP1Turn = this.state.currentPlayer === 1 && this.state.status === 'playing' && !this.campaignObjectiveWon;
+    const hudY = Math.min(viewH - 224, this.boardOffsetY + BOARD_BOX_HEIGHT + 12);
 
     drawCard(
       c,
       30,
       hudY,
       viewW - 60,
-      84,
+      82,
       26,
       pal.cardBg,
       isP1Turn ? theme.bottomRingColor : 'rgba(130,90,50,0.15)',
@@ -1014,7 +1301,7 @@ export class GameScene implements Scene {
 
     const botImg = this.ctx.assets.get(theme.bottomAssetKey);
     if (botImg) {
-      c.drawImage(botImg as unknown as CanvasImageSource, 46, hudY + 10, 64, 64);
+      c.drawImage(botImg as unknown as CanvasImageSource, 46, hudY + 9, 64, 64);
     }
 
     c.save();
@@ -1022,20 +1309,19 @@ export class GameScene implements Scene {
     c.fillStyle = pal.textPrimary;
     c.font = '800 24px "PingFang SC", sans-serif';
     const rank = getRankForRating(profile.rating);
-    c.fillText(this.mode === 'local2p' ? '下方玩家（P1）' : `${profile.nickname} · ${rank.name}`, 124, hudY + 33);
+    c.fillText(this.mode === 'local2p' ? '下方玩家（P1）' : `${profile.nickname} · ${rank.name}`, 124, hudY + 32);
     c.fillStyle = pal.textSecondary;
     c.font = '600 19px "PingFang SC", sans-serif';
-    const parInfo = this.puzzle ? ` · 三星≤${this.puzzle.parTurns}步` : '';
-    c.fillText(`剩 ${p1Count} 子 · 已吃 ${this.state.p1Captured} 子${parInfo}`, 124, hudY + 62);
+    c.fillText(`我方剩 ${p1Count} 子 · 已吃 ${this.state.p1Captured} 子 · 最高连跳 ×${Math.max(1, this.matchMaxCombo)}`, 124, hudY + 61);
     c.restore();
 
     if (this.state.comboPiece !== null && isP1Turn) {
-      drawPill(c, viewW - 224, hudY + 20, 176, 44, `连跳中 ×${this.state.comboCount} 继续!`, '#E8613C', '#FFFFFF', 20);
+      drawPill(c, viewW - 224, hudY + 19, 176, 44, `连跳中 ×${this.state.comboCount} 继续!`, '#E8613C', '#FFFFFF', 20);
     } else if (isP1Turn) {
-      drawPill(c, viewW - 188, hudY + 20, 140, 44, '轮到你落子', theme.bottomRingColor, '#FFFFFF', 20);
+      drawPill(c, viewW - 188, hudY + 19, 140, 44, '轮到你落子', theme.bottomRingColor, '#FFFFFF', 20);
     }
 
-    const barY = hudY + 98;
+    const barY = hudY + 96;
     const btnW = (viewW - 96) / 4;
     const btnH = 82;
     const isV1 = this.ctx.adManager.isFallbackMode();
@@ -1104,6 +1390,137 @@ export class GameScene implements Scene {
       });
       this.hits.push({ id: t.id, rect, onTap: t.action });
     });
+  }
+
+  /**
+   * Tiantian Aixiaochu (+5 turns) & Lianliankan (+30s) Rescue Modal when running out!
+   */
+  private renderRescueModal(
+    c: CanvasRenderingContext2D,
+    viewW: number,
+    viewH: number,
+    pal: ReturnType<typeof getThemeById>['palette']
+  ): void {
+    const rm = this.rescueModal!;
+    const isTime = rm.reason === 'timeout';
+
+    c.save();
+    c.fillStyle = 'rgba(20, 13, 8, 0.76)';
+    c.fillRect(0, 0, viewW, viewH);
+
+    const cw = 610;
+    const ch = 460;
+    const cx = (viewW - cw) / 2;
+    const cy = (viewH - ch) / 2;
+
+    drawCard(c, cx, cy, cw, ch, 34, '#FFFBF4', 'rgba(232, 97, 60, 0.42)', true);
+
+    drawPill(
+      c,
+      viewW / 2 - 140,
+      cy - 28,
+      280,
+      58,
+      isTime ? '⏱ 时间到啦！' : '👣 步数用完啦！',
+      '#E25B3B',
+      '#FFFFFF',
+      28
+    );
+
+    c.textAlign = 'center';
+    c.fillStyle = pal.textPrimary;
+    c.font = '900 32px "PingFang SC", sans-serif';
+    c.fillText('差一点就过关了！', viewW / 2, cy + 88);
+
+    c.fillStyle = pal.textSecondary;
+    c.font = '700 22px "PingFang SC", sans-serif';
+    c.fillText(rm.detailText, viewW / 2, cy + 138);
+
+    const isV1 = this.ctx.adManager.isFallbackMode();
+    const rescueBtnText = isTime
+      ? isV1
+        ? `分享好友免费 +${RESCUE_EXTRA_SECONDS} 秒继续`
+        : `看视频免费 +${RESCUE_EXTRA_SECONDS} 秒继续`
+      : isV1
+        ? `分享好友免费 +${RESCUE_EXTRA_TURNS} 步继续`
+        : `看视频免费 +${RESCUE_EXTRA_TURNS} 步继续`;
+
+    const rescueRect = drawTactileButton(c, cx + 44, cy + 196, cw - 88, 84, rescueBtnText, {
+      bgTop: '#3DB87A',
+      bgBottom: '#26945C',
+      lipColor: '#196C42',
+      textColor: '#FFFFFF',
+      fontSize: 27,
+      radius: 26,
+    });
+    this.hits.push({
+      id: 'rescue_continue',
+      rect: rescueRect,
+      onTap: () => {
+        const grant = () => {
+          this.rescueUsedCount += 1;
+          if (isTime) {
+            this.timeRemainingSec += RESCUE_EXTRA_SECONDS;
+            this.ctx.showToast(`续命成功！已增加 +${RESCUE_EXTRA_SECONDS} 秒`);
+          } else {
+            this.maxTurnsLimit += RESCUE_EXTRA_TURNS;
+            this.ctx.showToast(`续命成功！已增加 +${RESCUE_EXTRA_TURNS} 步`);
+          }
+          this.rescueModal = null;
+          this.ctx.audio.playUnlock();
+          if (!this.isHumanTurn() && this.state.status === 'playing') {
+            this.aiTimer = 0.35;
+          }
+        };
+
+        this.ctx.adManager.showRewardedVideo(
+          'SL_BOSS_SKIP_OR_REVIVE',
+          grant,
+          () => {
+            this.ctx.platform
+              .shareInvite(`我在《蝴蝶棋》第 ${this.campaignLevel?.id ?? 1} 关差一点过关，帮我点一下领加步继续冲！`)
+              .then(grant);
+          },
+          isTime ? `延时 +${RESCUE_EXTRA_SECONDS} 秒` : `加步 +${RESCUE_EXTRA_TURNS} 步`
+        );
+      },
+    });
+
+    const halfW = (cw - 104) / 2;
+    const retryRect = drawTactileButton(c, cx + 44, cy + 312, halfW, 74, '重开本关', {
+      bgTop: '#F4A62A',
+      bgBottom: '#D98014',
+      lipColor: '#9B5608',
+      textColor: '#FFFFFF',
+      fontSize: 25,
+    });
+    this.hits.push({
+      id: 'rescue_retry',
+      rect: retryRect,
+      onTap: () => {
+        this.ctx.audio.playTap();
+        this.resetMatch(true);
+      },
+    });
+
+    const giveUpRect = drawTactileButton(c, cx + 60 + halfW, cy + 312, halfW, 74, '返回地图', {
+      bgTop: '#EAE0D3',
+      bgBottom: '#D8C9B6',
+      lipColor: '#B5A28B',
+      textColor: pal.textPrimary,
+      fontSize: 25,
+    });
+    this.hits.push({
+      id: 'rescue_giveup',
+      rect: giveUpRect,
+      onTap: () => {
+        this.ctx.audio.playTap();
+        this.ctx.store.resetCampaignStreak();
+        this.ctx.navigate('puzzles');
+      },
+    });
+
+    c.restore();
   }
 
   private renderEmoteDrawer(
@@ -1186,12 +1603,6 @@ export class GameScene implements Scene {
     });
   }
 
-  /**
-   * PRD 2.2 Phase 2: Blind-Box Settlement Modal integrating ALL 4 visual components:
-   * 1) Dynamic Victory Red Stamp  2) Skin Silhouette Charge Bar (+12%)
-   * 3) Oscillating Roulette Pointer [×2,×3,×5,×3,×2]  4) Win-Streak Flame Bonus
-   * + Node Chest + Golden Egg Drop + Friend Overtake Share + Province Contribution
-   */
   private renderSettlementModal(
     c: CanvasRenderingContext2D,
     viewW: number,
@@ -1206,39 +1617,31 @@ export class GameScene implements Scene {
     c.fillRect(0, 0, viewW, viewH);
 
     const cw = 656;
-    const ch = Math.min(viewH - 80, s.result === 'win' ? 1050 : 720);
+    const ch = Math.min(viewH - 80, s.result === 'win' ? 1050 : 680);
     const cx = (viewW - cw) / 2;
     const cy = Math.max(44, (viewH - ch) / 2);
 
     drawCard(c, cx, cy, cw, ch, 36, '#FFFBF4', 'rgba(217, 155, 38, 0.4)', true);
 
-    // Top Header Banner
     const headerColor = s.result === 'win' ? '#E25B3B' : s.result === 'draw' ? '#3E8E9E' : '#7B695E';
-    drawPill(
-      c,
-      viewW / 2 - 150,
-      cy - 30,
-      300,
-      62,
+    const headerTitle =
       s.result === 'win'
-        ? this.puzzle
-          ? `第 ${this.puzzle.id} 关通关！`
-          : '对局胜利！'
+        ? this.mode === 'campaign' && this.campaignLevel
+          ? `第 ${this.campaignLevel.id} 关通关！`
+          : this.mode === 'endgame' && this.endgame
+            ? `残局 #${this.endgame.id} 破解！`
+            : '对局胜利！'
         : s.result === 'draw'
           ? '旗鼓相当 · 和棋'
-          : '挑战惜败',
-      headerColor,
-      '#FFFFFF',
-      30
-    );
+          : '挑战惜败';
 
-    // Component 4: Win-Streak Flame Badge (top-right corner, starting from 2 consecutive clears)
-    if (s.result === 'win' && s.streakCount >= 2) {
+    drawPill(c, viewW / 2 - 156, cy - 30, 312, 62, headerTitle, headerColor, '#FFFFFF', 29);
+
+    if (s.result === 'win' && this.mode === 'campaign' && s.streakCount >= 2) {
       const pct = Math.round(s.streakBonus * 100);
       drawPill(c, cx + cw - 196, cy + 16, 174, 42, `🔥 ${s.streakCount}连胜 +${pct}%`, '#FF5722', '#FFFFFF', 19);
     }
 
-    // Component 1: Animated Dynamic Victory Stamp (slams in with spring overshoot!)
     const stampT = Math.min(1, s.stampElapsed / 0.24);
     const stampScale = stampT < 1 ? 2.1 - 1.1 * Math.pow(stampT, 2) : 1.0;
     c.save();
@@ -1260,8 +1663,7 @@ export class GameScene implements Scene {
 
     let curY = cy + 122;
 
-    // 3 Stars + Reward Formula Breakdown
-    if (s.puzzleStars) {
+    if (s.earnedStars) {
       for (let i = 0; i < 3; i++) {
         drawStar(
           c,
@@ -1270,14 +1672,13 @@ export class GameScene implements Scene {
           25,
           11,
           5,
-          i < s.puzzleStars ? '#F4B400' : '#E0D6C8',
+          i < s.earnedStars ? '#F4B400' : '#E0D6C8',
           '#C28A00'
         );
       }
       curY += 56;
     }
 
-    // Coins & Formula Summary Strip
     drawCard(c, cx + 34, curY, cw - 68, 108, 22, 'rgba(130, 95, 62, 0.08)', 'rgba(130, 95, 62, 0.14)', false);
     c.save();
     c.textAlign = 'center';
@@ -1288,14 +1689,13 @@ export class GameScene implements Scene {
     c.font = '600 18px "PingFang SC", sans-serif';
     const multTag = s.roulette?.lockedMultiplier ? ` × 指针${s.roulette.lockedMultiplier}倍` : '';
     const formulaText =
-      this.mode === 'puzzle'
+      this.mode === 'campaign'
         ? `基础 ${s.baseCoins} × (1 + 星级${Math.round(s.starBonus * 100)}% + 连胜${Math.round(s.streakBonus * 100)}%)${multTag}`
-        : `总步数 ${this.state.turnCount} · 最高连跳 ×${Math.max(1, this.matchMaxCombo)} · 战令XP +${s.passXpEarned}`;
+        : `总步数 ${this.p1TurnsUsed} · 吃子 ${this.state.p1Captured} · 最高连跳 ×${Math.max(1, this.matchMaxCombo)}`;
     c.fillText(formulaText, viewW / 2, curY + 80);
     c.restore();
     curY += 122;
 
-    // Golden Egg / Node Chest / Province / Overtake Banners
     if (s.goldenEggRewardText) {
       drawPill(c, cx + 44, curY, cw - 88, 42, `🍊 ${s.goldenEggRewardText}`, 'rgba(245, 158, 11, 0.18)', '#9A5409', 19);
       curY += 52;
@@ -1317,7 +1717,6 @@ export class GameScene implements Scene {
       curY += 104;
     }
 
-    // Component 2: Skin Silhouette Charge Bar (+12% per level clear!)
     if (s.skinCharge) {
       const sc = s.skinCharge;
       const fillT = Math.min(1, sc.elapsed / Math.max(0.01, sc.durationSec));
@@ -1326,8 +1725,6 @@ export class GameScene implements Scene {
       const targetTheme = getThemeById(sc.targetSkin);
 
       drawCard(c, cx + 34, curY, cw - 68, 128, 22, '#2F2118', 'rgba(255, 214, 102, 0.35)', false);
-
-      // Silhouette 3D icon on left with golden glow
       const img = this.ctx.assets.get(targetTheme.topAssetKey);
       c.save();
       c.beginPath();
@@ -1360,7 +1757,6 @@ export class GameScene implements Scene {
       curY += 142;
     }
 
-    // Friend Overtake & Province Contribution Row (PRD 4.2)
     if (s.overtakenFriendName) {
       const ovRect = drawTactileButton(
         c,
@@ -1399,7 +1795,6 @@ export class GameScene implements Scene {
       curY += 36;
     }
 
-    // Component 3: Dynamic Roulette Multiplier Pointer Bar [×2, ×3, ×5, ×3, ×2]
     if (s.roulette) {
       const mults = GAME_SYSTEMS.victory_juice_sequence.phase_2_settlement_pop.roulette_multipliers;
       const segColors = ['#E09F3E', '#E87A3C', '#E63946', '#E87A3C', '#E09F3E'];
@@ -1422,7 +1817,6 @@ export class GameScene implements Scene {
       });
       c.restore();
 
-      // Pointer triangle oscillating above the bar
       const ptrNorm = 0.5 - 0.5 * Math.cos(s.roulette.phase * Math.PI * 2);
       const ptrX = barX + 16 + ptrNorm * (barW - 32);
       c.save();
@@ -1468,8 +1862,8 @@ export class GameScene implements Scene {
               s.roulette.claimed = true;
               const recalc = computeLevelRewardCoins({
                 baseCoins: s.baseCoins,
-                stars: s.puzzleStars ?? 1,
-                winStreak: Math.max(1, s.streakCount),
+                stars: s.earnedStars ?? 1,
+                winStreak: this.mode === 'campaign' ? Math.max(1, s.streakCount) : 1,
                 rouletteMultiplier: locked,
               });
               const extra = Math.max(0, recalc.totalCoins - s.coinsEarned);
@@ -1482,18 +1876,14 @@ export class GameScene implements Scene {
             this.ctx.adManager.showRewardedVideo(
               'SL_SETTLEMENT_ROULETTE',
               grant,
-              () => {
-                // V1.0 zero-ad: immediate free spin grant (optional share!)
-                grant();
-              },
+              grant,
               `倍率指针暴击 ×${locked}`
             );
           },
         });
       }
       curY = rouletteBtnY + 90;
-    } else if (s.result === 'loss' && this.puzzle) {
-      // Defeat Boss Skip / Revive Slot (SL_BOSS_SKIP_OR_REVIVE)
+    } else if (s.result === 'loss' && this.mode === 'campaign' && this.campaignLevel) {
       const skipLabel = this.ctx.adManager.getSlotLabel('SL_BOSS_SKIP_OR_REVIVE');
       const skipRect = drawTactileButton(c, cx + 44, curY + 12, cw - 88, 72, skipLabel, {
         bgTop: '#F3A132',
@@ -1507,19 +1897,19 @@ export class GameScene implements Scene {
         rect: skipRect,
         onTap: () => {
           const skipToNext = () => {
-            if (!this.puzzle) return;
-            const nextPz = getPuzzleById(this.puzzle.id + 1);
+            if (!this.campaignLevel) return;
+            const nextLv = getCampaignLevelById(this.campaignLevel.id + 1);
             this.ctx.store.recordMatchEnd({
-              mode: 'puzzle',
+              mode: 'campaign',
               result: 'win',
               maxCombo: 1,
-              puzzleId: this.puzzle.id,
+              puzzleId: this.campaignLevel.id,
               puzzleStars: 1,
               customCoins: 50,
             });
-            if (nextPz) {
-              this.ctx.showToast(`助力成功！无缝切入第 ${nextPz.id} 关`);
-              this.startSeamlessNextLevel(nextPz);
+            if (nextLv) {
+              this.ctx.showToast(`助力成功！无缝切入第 ${nextLv.id} 关`);
+              this.startSeamlessTransition({ kind: 'campaign', level: nextLv });
             } else {
               this.ctx.navigate('puzzles');
             }
@@ -1529,7 +1919,7 @@ export class GameScene implements Scene {
             skipToNext,
             () => {
               this.ctx.platform
-                .shareInvite(`我在《蝴蝶棋》第 ${this.puzzle?.id} 关遇阻，快来助我一臂之力！`)
+                .shareInvite(`我在《蝴蝶棋》第 ${this.campaignLevel?.id} 关遇阻，快来助我一臂之力！`)
                 .then(skipToNext);
             },
             '跳关 / 复活助力'
@@ -1539,18 +1929,26 @@ export class GameScene implements Scene {
       curY += 100;
     }
 
-    // Bottom Navigation Actions: Seamless Next Level (Phase 3!) + Map/Lobby
     const actY = Math.min(cy + ch - 96, curY + 8);
     const halfW = (cw - 104) / 2;
-    const nextPuzzle =
-      this.puzzle && s.result === 'win' ? getPuzzleById(this.puzzle.id + 1) : undefined;
+
+    const nextCampaign =
+      this.mode === 'campaign' && this.campaignLevel && s.result === 'win'
+        ? getCampaignLevelById(this.campaignLevel.id + 1)
+        : undefined;
+    const nextEndgame =
+      this.mode === 'endgame' && this.endgame && s.result === 'win'
+        ? getEndgameById(this.endgame.id + 1)
+        : undefined;
 
     const primaryLabel =
-      this.puzzle?.id === 30 && s.result === 'win'
+      this.mode === 'campaign' && this.campaignLevel?.id === 30 && s.result === 'win'
         ? '查看毕业战绩海报'
-        : nextPuzzle
-          ? `无缝进入第 ${nextPuzzle.id} 关 ›`
-          : '再来一局';
+        : nextCampaign
+          ? `进入第 ${nextCampaign.id} 关 ›`
+          : nextEndgame
+            ? `下一关残局 #${nextEndgame.id} ›`
+            : '再来一局';
 
     const primaryRect = drawTactileButton(c, cx + 44, actY, halfW, 74, primaryLabel, {
       bgTop: '#3DB87A',
@@ -1564,18 +1962,20 @@ export class GameScene implements Scene {
       rect: primaryRect,
       onTap: () => {
         this.ctx.audio.playTap();
-        if (this.puzzle?.id === 30 && s.result === 'win') {
+        if (this.mode === 'campaign' && this.campaignLevel?.id === 30 && s.result === 'win') {
           s.showPosterModal = true;
-        } else if (nextPuzzle) {
-          // PRD 2.3 Phase 3: Seamless scatter + 400ms drop-in, zero lobby transition!
-          this.startSeamlessNextLevel(nextPuzzle);
+        } else if (nextCampaign) {
+          this.startSeamlessTransition({ kind: 'campaign', level: nextCampaign });
+        } else if (nextEndgame) {
+          this.startSeamlessTransition({ kind: 'endgame', puzzle: nextEndgame });
         } else {
           this.resetMatch(true);
         }
       },
     });
 
-    const backLabel = this.mode === 'puzzle' ? '返回闯关地图' : '返回大厅';
+    const backLabel =
+      this.mode === 'campaign' ? '返回冲关地图' : this.mode === 'endgame' ? '返回残局专区' : '返回大厅';
     const lobbyRect = drawTactileButton(c, cx + 60 + halfW, actY, halfW, 74, backLabel, {
       bgTop: '#EAE0D3',
       bgBottom: '#D8C9B6',
@@ -1588,16 +1988,13 @@ export class GameScene implements Scene {
       rect: lobbyRect,
       onTap: () => {
         this.ctx.audio.playTap();
-        this.ctx.navigate(this.mode === 'puzzle' ? 'puzzles' : 'lobby');
+        this.ctx.navigate(this.mode === 'campaign' ? 'puzzles' : this.mode === 'endgame' ? 'endgames' : 'lobby');
       },
     });
 
     c.restore();
   }
 
-  /**
-   * PRD 4.1 Level 30 Graduation Victory Poster with Mini Program Code & Share CTA.
-   */
   private renderGraduationPoster(
     c: CanvasRenderingContext2D,
     viewW: number,
@@ -1627,13 +2024,12 @@ export class GameScene implements Scene {
     c.textAlign = 'center';
     c.fillStyle = '#FFE08A';
     c.font = '900 44px "PingFang SC", sans-serif';
-    c.fillText('🏆 残局棋圣 · 毕业荣耀', viewW / 2, py + 82);
+    c.fillText('🏆 蝴蝶棋圣 · 毕业荣耀', viewW / 2, py + 82);
 
     c.fillStyle = '#F5E4D0';
     c.font = '700 24px "PingFang SC", sans-serif';
     c.fillText(`${profile.nickname} · ${profile.province}队 · 30/30 全通`, viewW / 2, py + 134);
 
-    // Capybara vs Crocodile permanent trophy showcase
     const petTop = this.ctx.assets.get('pet_top');
     const petBot = this.ctx.assets.get('pet_bottom');
     if (petTop) c.drawImage(petTop as unknown as CanvasImageSource, viewW / 2 - 170, py + 176, 146, 146);
@@ -1646,9 +2042,8 @@ export class GameScene implements Scene {
     c.fillStyle = '#FFF5E4';
     c.font = '600 22px "PingFang SC", sans-serif';
     c.fillText(`累计星数 ${this.ctx.store.getTotalPuzzleStars()}/90 ★ · 最高连跳 ×${Math.max(1, profile.maxCombo)}`, viewW / 2, py + 452);
-    c.fillText('专属头像框「残局棋圣」已佩戴生效', viewW / 2, py + 496);
+    c.fillText('专属头像框「蝴蝶棋圣」已佩戴生效', viewW / 2, py + 496);
 
-    // Simulated WeChat Mini Program Code badge
     drawCard(c, px + 44, py + 556, pw - 88, 128, 22, '#FFFBF4', 'rgba(240,196,92,0.4)', false);
     c.beginPath();
     c.arc(px + 114, py + 620, 44, 0, Math.PI * 2);
@@ -1679,13 +2074,13 @@ export class GameScene implements Scene {
       onTap: () => {
         this.ctx.audio.playUnlock();
         this.ctx.platform
-          .shareInvite('我已通关《蝴蝶棋》全部 30 关荣登【残局棋圣】，永久领到了卡皮巴拉皮肤！')
+          .shareInvite('我已通关《蝴蝶棋》完整版 30 关荣登【蝴蝶棋圣】，永久领到了卡皮巴拉皮肤！')
           .then(() => this.ctx.showToast('毕业战绩海报已分享给微信好友！'));
       },
     });
 
     const closeBtn = { x: viewW / 2 - 90, y: py + 802, w: 180, h: 44 };
-    drawPill(c, closeBtn.x, closeBtn.y, closeBtn.w, closeBtn.h, '返回闯关地图', 'rgba(255,255,255,0.16)', '#FFF8E6', 20);
+    drawPill(c, closeBtn.x, closeBtn.y, closeBtn.w, closeBtn.h, '返回冲关地图', 'rgba(255,255,255,0.16)', '#FFF8E6', 20);
     this.hits.push({
       id: 'poster_close',
       rect: closeBtn,
@@ -1700,7 +2095,7 @@ export class GameScene implements Scene {
 
   private handleUndo(): void {
     this.ctx.audio.playTap();
-    if (this.flight || this.settlement || this.bonusSweep) return;
+    if (this.flight || this.settlement || this.rescueModal || this.bonusSweep) return;
     if (this.history.length === 0) {
       this.ctx.showToast('当前没有可悔棋的步骤');
       return;
@@ -1714,6 +2109,7 @@ export class GameScene implements Scene {
       const prev = this.history.pop();
       if (prev) {
         this.state = prev;
+        this.p1TurnsUsed = Math.max(0, this.p1TurnsUsed - 1);
         this.selectedNode = -1;
         this.legalMoves = [];
         this.hintPath = null;
@@ -1746,7 +2142,7 @@ export class GameScene implements Scene {
 
   private handleHint(): void {
     this.ctx.audio.playTap();
-    if (!this.isHumanTurn() || this.flight || this.settlement) return;
+    if (!this.isHumanTurn() || this.flight || this.settlement || this.rescueModal) return;
 
     const doHint = () => {
       const best = computeHint(this.state);
@@ -1754,8 +2150,8 @@ export class GameScene implements Scene {
         this.hintPath = best;
         this.selectedNode = best.from;
         this.legalMoves = getLegalMovesForPiece(this.state, best.from);
-        if (this.puzzle) {
-          this.ctx.showToast(this.puzzle.hintText);
+        if (this.mode === 'endgame' && this.endgame) {
+          this.ctx.showToast(this.endgame.hintText);
         } else {
           this.ctx.showToast(
             best.capturedNodes.length >= 2
@@ -1788,7 +2184,7 @@ export class GameScene implements Scene {
   }
 
   onPointerDown(x: number, y: number): void {
-    if (this.settlement) {
+    if (this.settlement || this.rescueModal) {
       for (let i = this.hits.length - 1; i >= 0; i--) {
         if (pointInRect(x, y, this.hits[i].rect)) {
           this.hits[i].onTap();

@@ -1,9 +1,11 @@
 import { PlatformAdapter, TouchPoint } from './platform/PlatformAdapter';
 import { AnalyticsScene } from './scenes/AnalyticsScene';
 import { CheckInScene } from './scenes/CheckInScene';
+import { EndgameSelectScene } from './scenes/EndgameSelectScene';
 import { GameScene } from './scenes/GameScene';
 import { LeaderboardScene } from './scenes/LeaderboardScene';
 import { LobbyScene } from './scenes/LobbyScene';
+import { ProfileScene } from './scenes/ProfileScene';
 import { PuzzleSelectScene } from './scenes/PuzzleSelectScene';
 import { SceneManager } from './scenes/SceneManager';
 import { ShopScene } from './scenes/ShopScene';
@@ -67,6 +69,8 @@ export class ButterflyChessApp {
     this.scenes.register('shop', new ShopScene(this.scenes.ctx));
     this.scenes.register('checkin', new CheckInScene(this.scenes.ctx));
     this.scenes.register('puzzles', new PuzzleSelectScene(this.scenes.ctx));
+    this.scenes.register('endgames', new EndgameSelectScene(this.scenes.ctx));
+    this.scenes.register('profile', new ProfileScene(this.scenes.ctx));
     this.scenes.register('analytics', new AnalyticsScene(this.scenes.ctx));
     this.scenes.register('leaderboard', new LeaderboardScene(this.scenes.ctx));
 
