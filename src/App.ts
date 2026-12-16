@@ -95,6 +95,7 @@ export class ButterflyChessApp {
   private bindInputs(): void {
     this.platform.onResize(() => this.updateViewportMetrics());
     this.platform.onPointerDown((pt) => {
+      this.audio.unlock();
       if (!this.ready) return;
       const lp = this.toLogical(pt);
       this.scenes.handlePointerDown(lp.x, lp.y);
