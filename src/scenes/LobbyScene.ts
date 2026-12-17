@@ -112,25 +112,29 @@ export class LobbyScene implements Scene {
     c.fillText(String(profile.coins), 476, topY + 44);
     c.restore();
 
-    // Sound toggle
+    // Audio (Music + SFX) toggle
     const soundRect = { x: 632, y: topY + 12, w: 86, h: 62 };
+    const audioOn = profile.soundEnabled || profile.bgmEnabled;
     drawCard(c, soundRect.x, soundRect.y, soundRect.w, soundRect.h, 31, pal.cardBg, 'rgba(130,90,50,0.16)', true);
     c.save();
-    c.fillStyle = profile.soundEnabled ? pal.accent : '#A59B92';
+    c.fillStyle = audioOn ? pal.accent : '#A59B92';
     c.font = '800 21px "PingFang SC", sans-serif';
     c.textAlign = 'center';
     c.textBaseline = 'middle';
-    c.fillText(profile.soundEnabled ? '音效' : '静音', soundRect.x + 43, soundRect.y + 32);
+    c.fillText(audioOn ? '声音' : '静音', soundRect.x + 43, soundRect.y + 32);
     c.restore();
     this.hits.push({
       id: 'toggle_sound',
       rect: soundRect,
       onTap: () => {
-        profile.soundEnabled = !profile.soundEnabled;
-        this.ctx.audio.enabled = profile.soundEnabled;
+        const nextOn = !(profile.soundEnabled || profile.bgmEnabled);
+        profile.soundEnabled = nextOn;
+        profile.bgmEnabled = nextOn;
+        this.ctx.audio.enabled = nextOn;
+        this.ctx.audio.setBgmEnabled(nextOn);
         this.ctx.store.save();
-        if (profile.soundEnabled) this.ctx.audio.playTap();
-        this.ctx.showToast(profile.soundEnabled ? '音效已开启' : '已切换静音模式');
+        if (nextOn) this.ctx.audio.playTap();
+        this.ctx.showToast(nextOn ? '背景音乐与音效已开启' : '已切换静音模式');
       },
     });
 
@@ -317,10 +321,23 @@ export class LobbyScene implements Scene {
       },
     });
 
-    // Row 2b: 1v1 排位 / 同屏2P + AI 难度切换
+    // Row 2b: 邀请好友组局 (RoomScene!) + 1v1 排位 + AI 难度切换
     const diffY = row2Y + 126;
-    const subLeftW = (halfW - 10) / 2;
-    const rankedMiniRect = { x: 40, y: diffY, w: subLeftW, h: 44 };
+    const roomPillW = Math.round(halfW * 0.58);
+    const rankedPillW = halfW - roomPillW - 10;
+
+    const roomPillRect = { x: 40, y: diffY, w: roomPillW, h: 46 };
+    drawPill(c, roomPillRect.x, roomPillRect.y, roomPillRect.w, roomPillRect.h, '邀请好友组局', '#07C160', '#FFFFFF', 19);
+    this.hits.push({
+      id: 'mode_room_invite',
+      rect: roomPillRect,
+      onTap: () => {
+        this.ctx.audio.playTap();
+        this.ctx.navigate('room');
+      },
+    });
+
+    const rankedMiniRect = { x: 50 + roomPillW, y: diffY, w: rankedPillW, h: 46 };
     drawPill(c, rankedMiniRect.x, rankedMiniRect.y, rankedMiniRect.w, rankedMiniRect.h, '1v1 排位', 'rgba(217, 130, 24, 0.16)', '#A85E08', 19);
     this.hits.push({
       id: 'mode_ranked',
@@ -328,17 +345,6 @@ export class LobbyScene implements Scene {
       onTap: () => {
         this.ctx.audio.playTap();
         this.ctx.navigate('game', { mode: 'ranked', difficulty: 'medium' } as GameLaunchConfig);
-      },
-    });
-
-    const localMiniRect = { x: 50 + subLeftW, y: diffY, w: subLeftW, h: 44 };
-    drawPill(c, localMiniRect.x, localMiniRect.y, localMiniRect.w, localMiniRect.h, '同屏 2P', 'rgba(47, 117, 188, 0.16)', '#26619F', 19);
-    this.hits.push({
-      id: 'mode_local2p',
-      rect: localMiniRect,
-      onTap: () => {
-        this.ctx.audio.playTap();
-        this.ctx.navigate('game', { mode: 'local2p' } as GameLaunchConfig);
       },
     });
 

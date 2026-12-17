@@ -54,7 +54,7 @@ import {
   pointInRect,
   roundRectPath,
 } from '../render/UIPrimitives';
-import { GameLaunchConfig, GameMode, Scene, SceneContext } from './SceneManager';
+import { GameLaunchConfig, GameMode, RoomMatchConfig, Scene, SceneContext } from './SceneManager';
 
 interface BonusSweepState {
   remainingNodes: number[];
@@ -170,6 +170,8 @@ export class GameScene implements Scene {
   private showSkinQuickBar = false;
   private activeEmote: { text: string; player: Player; life: number } | null = null;
   private settlement: SettlementData | null = null;
+  private roomConfig: RoomMatchConfig | null = null;
+  private roomWinnerOverride: Player | 'draw' | null = null;
 
   private boardOffsetX = 0;
   private boardOffsetY = 236;
@@ -184,11 +186,16 @@ export class GameScene implements Scene {
     this.difficulty = cfg.difficulty ?? 'medium';
     this.campaignLevel = cfg.campaignLevel ?? null;
     this.endgame = cfg.endgame ?? null;
+    this.roomConfig = cfg.roomConfig ?? null;
     this.configureOpponentName();
     this.resetMatch(false);
   }
 
   private configureOpponentName(): void {
+    if (this.roomConfig) {
+      this.opponentName = `${this.roomConfig.opponentName} · 房#${this.roomConfig.roomCode}`;
+      return;
+    }
     if (this.mode === 'ranked') {
       const names = ['松鼠棋圣', '抹茶小团子', '南风落子', '橘猫连跳王', '青竹弈客'];
       this.opponentName = names[Math.floor(Math.random() * names.length)];
@@ -214,9 +221,10 @@ export class GameScene implements Scene {
   }
 
   private resetMatch(withDropInAnim: boolean): void {
-    // Full 9v9 standard board for Campaign, AI, Ranked, Local 2P; custom board ONLY for Endgame Challenge!
+    // Full 9v9 standard board for Campaign, Room, AI, Ranked, Local 2P; custom board ONLY for Endgame Challenge!
     const customBoard = this.mode === 'endgame' && this.endgame ? [...this.endgame.board] : undefined;
-    this.state = createInitialState(1, customBoard);
+    const starter: Player = this.roomConfig ? this.roomConfig.startingPlayer : 1;
+    this.state = createInitialState(starter, customBoard);
     this.initialP1Count = countPieces(this.state.board, 1);
     this.history = [];
     this.selectedNode = -1;
@@ -226,7 +234,7 @@ export class GameScene implements Scene {
     this.pendingMove = null;
     this.drag = null;
     this.aiQueue = [];
-    this.aiTimer = 0;
+    this.aiTimer = starter === 2 && this.mode !== 'local2p' ? 0.55 : 0;
     this.matchStartTime = Date.now();
     this.matchMaxCombo = 0;
     this.p1TurnsUsed = 0;
@@ -247,18 +255,27 @@ export class GameScene implements Scene {
     this.rescueUsedCount = 0;
     this.campaignObjectiveWon = false;
     this.forcedCampaignFailReason = null;
+    this.roomWinnerOverride = null;
     this.particles.clear();
 
-    // Configure step limit or countdown timer for full-board campaign
+    // Configure step limit or countdown timer for full-board campaign or room timed90 preset
     if (this.mode === 'campaign' && this.campaignLevel) {
       this.maxTurnsLimit = this.campaignLevel.maxTurns ?? 0;
       this.timeLimitSec = this.campaignLevel.timeLimitSec ?? 0;
       this.timeRemainingSec = this.timeLimitSec;
+    } else if (this.roomConfig?.rulePreset === 'timed90') {
+      this.maxTurnsLimit = 0;
+      this.timeLimitSec = 90;
+      this.timeRemainingSec = 90;
     } else {
       this.maxTurnsLimit = 0;
       this.timeLimitSec = 0;
       this.timeRemainingSec = 0;
     }
+
+    // Sync scene-adaptive theme BGM mood (urgent on Boss stages, smooth game mood otherwise)
+    const isBossMood = this.mode === 'campaign' && Boolean(this.campaignLevel?.isBoss);
+    this.ctx.audio.setSceneContext(this.ctx.store.profile.selectedTheme, isBossMood ? 'urgent' : 'game');
 
     // Golden Piece Easter Egg spawn
     this.goldenEggNode = -1;
@@ -516,6 +533,20 @@ export class GameScene implements Scene {
       return;
     }
 
+    // 1b. Check Friend Room "先吃 5 子胜" rule preset
+    if (this.roomConfig?.rulePreset === 'capture5' && !res.comboContinued) {
+      if (this.state.p1Captured >= 5) {
+        this.roomWinnerOverride = 1;
+        this.triggerPhase1VictoryJuice(action.to);
+        return;
+      }
+      if (this.state.p2Captured >= 5) {
+        this.roomWinnerOverride = 2;
+        this.finishMatch();
+        return;
+      }
+    }
+
     // 2. Check standard board game end (annihilation / stalemate / draw)
     if (this.state.status !== 'playing') {
       if (winner === 1 && (wasFinishing || this.mode === 'endgame')) {
@@ -611,13 +642,28 @@ export class GameScene implements Scene {
   }
 
   private finishMatch(): void {
-    const winner = getWinner(this.state.status);
+    const winner = this.roomWinnerOverride ?? getWinner(this.state.status);
     let result: 'win' | 'loss' | 'draw' = 'draw';
     let reasonText = '双方握手言和';
 
     if (this.forcedCampaignFailReason) {
       result = 'loss';
       reasonText = this.forcedCampaignFailReason;
+    } else if (this.roomWinnerOverride !== null) {
+      if (this.mode === 'local2p') {
+        result = winner === 'draw' ? 'draw' : 'win';
+        reasonText = winner === 1 ? '房主（下方 P1）抢先获胜！' : winner === 2 ? '好友（上方 P2）抢先获胜！' : '双方握手言和';
+      } else {
+        result = winner === 1 ? 'win' : winner === 2 ? 'loss' : 'draw';
+        reasonText =
+          winner === 1
+            ? this.roomConfig?.rulePreset === 'capture5'
+              ? '先吃 5 子 · 房主胜出！'
+              : '限时结算 · 房主胜出！'
+            : winner === 2
+              ? '好友棋高一着 · 再战一局！'
+              : '时间到 · 双方战平！';
+      }
     } else if (this.campaignObjectiveWon) {
       result = 'win';
       reasonText =
@@ -910,21 +956,32 @@ export class GameScene implements Scene {
       return;
     }
 
-    // Lianliankan Countdown Timer (pauses if rules guide modal is open)
+    // Countdown Timer (Campaign timed levels + Friend Room timed90 preset)
+    const isTimedCampaign =
+      this.mode === 'campaign' && this.campaignLevel !== null && isTimedCampaignLevel(this.campaignLevel);
+    const isTimedRoom = this.roomConfig?.rulePreset === 'timed90';
     if (
-      this.mode === 'campaign' &&
-      this.campaignLevel &&
-      isTimedCampaignLevel(this.campaignLevel) &&
+      (isTimedCampaign || isTimedRoom) &&
       this.state.status === 'playing' &&
       !this.campaignObjectiveWon &&
       !this.ctx.isRulesGuideOpen()
     ) {
       this.timeRemainingSec = Math.max(0, this.timeRemainingSec - dt);
+      if (this.timeRemainingSec <= 20 && this.timeRemainingSec > 0) {
+        this.ctx.audio.setSceneContext(this.ctx.store.profile.selectedTheme, 'urgent');
+      }
       if (this.timeRemainingSec <= 0) {
         this.flight = null;
         this.pendingMove = null;
         this.aiQueue = [];
-        this.openRescueOrFail('timeout');
+        if (isTimedRoom) {
+          const p1c = this.state.p1Captured;
+          const p2c = this.state.p2Captured;
+          this.roomWinnerOverride = p1c > p2c ? 1 : p2c > p1c ? 2 : 'draw';
+          this.finishMatch();
+        } else {
+          this.openRescueOrFail('timeout');
+        }
         return;
       }
     }
@@ -1075,7 +1132,13 @@ export class GameScene implements Scene {
     c.font = '800 22px "PingFang SC", sans-serif';
     c.textAlign = 'center';
     c.textBaseline = 'middle';
-    const backText = this.mode === 'campaign' ? '‹ 地图' : this.mode === 'endgame' ? '‹ 残局' : '‹ 大厅';
+    const backText = this.roomConfig
+      ? '‹ 房间'
+      : this.mode === 'campaign'
+        ? '‹ 地图'
+        : this.mode === 'endgame'
+          ? '‹ 残局'
+          : '‹ 大厅';
     c.fillText(backText, backRect.x + 55, backRect.y + 27);
     c.restore();
     this.hits.push({
@@ -1086,15 +1149,30 @@ export class GameScene implements Scene {
         if (this.mode === 'campaign' && this.state.status === 'playing' && this.state.turnCount > 0) {
           this.ctx.store.resetCampaignStreak();
         }
-        this.ctx.navigate(this.mode === 'campaign' ? 'puzzles' : this.mode === 'endgame' ? 'endgames' : 'lobby');
+        this.ctx.navigate(
+          this.roomConfig
+            ? 'room'
+            : this.mode === 'campaign'
+              ? 'puzzles'
+              : this.mode === 'endgame'
+                ? 'endgames'
+                : 'lobby'
+        );
       },
     });
 
     // Center Mode Pill
     const streakTag =
       this.mode === 'campaign' && profile.campaignStreak >= 2 ? ` · 🔥${profile.campaignStreak}连胜` : '';
-    const modeLabel =
-      this.mode === 'ranked'
+    const roomRuleTag =
+      this.roomConfig?.rulePreset === 'timed90'
+        ? ` · ⏱${Math.ceil(this.timeRemainingSec)}s`
+        : this.roomConfig?.rulePreset === 'capture5'
+          ? ' · 先吃5子'
+          : '';
+    const modeLabel = this.roomConfig
+      ? `好友房 #${this.roomConfig.roomCode}`
+      : this.mode === 'ranked'
         ? '1v1 排位赛'
         : this.mode === 'ai'
           ? 'AI 自由对战'
@@ -1110,7 +1188,7 @@ export class GameScene implements Scene {
       39,
       292,
       46,
-      `${modeLabel}${streakTag || ` · 第${this.p1TurnsUsed + 1}步`}`,
+      `${modeLabel}${roomRuleTag || streakTag || ` · 第${this.p1TurnsUsed + 1}步`}`,
       'rgba(74, 47, 27, 0.1)',
       pal.textPrimary,
       19
@@ -1592,8 +1670,10 @@ export class GameScene implements Scene {
           this.ctx.audio.playTap();
           if (unlocked) {
             this.ctx.store.selectTheme(th.id);
+            const isBossMood = this.mode === 'campaign' && Boolean(this.campaignLevel?.isBoss);
+            this.ctx.audio.setSceneContext(th.id, isBossMood ? 'urgent' : 'game');
             this.showSkinQuickBar = false;
-            this.ctx.showToast(`已切换【${th.name}】主题`);
+            this.ctx.showToast(`已切换【${th.name}】主题与配乐`);
           } else {
             this.showSkinQuickBar = false;
             this.ctx.navigate('shop');
@@ -1974,8 +2054,13 @@ export class GameScene implements Scene {
       },
     });
 
-    const backLabel =
-      this.mode === 'campaign' ? '返回冲关地图' : this.mode === 'endgame' ? '返回残局专区' : '返回大厅';
+    const backLabel = this.roomConfig
+      ? '返回约战房间'
+      : this.mode === 'campaign'
+        ? '返回冲关地图'
+        : this.mode === 'endgame'
+          ? '返回残局专区'
+          : '返回大厅';
     const lobbyRect = drawTactileButton(c, cx + 60 + halfW, actY, halfW, 74, backLabel, {
       bgTop: '#EAE0D3',
       bgBottom: '#D8C9B6',
@@ -1988,7 +2073,15 @@ export class GameScene implements Scene {
       rect: lobbyRect,
       onTap: () => {
         this.ctx.audio.playTap();
-        this.ctx.navigate(this.mode === 'campaign' ? 'puzzles' : this.mode === 'endgame' ? 'endgames' : 'lobby');
+        this.ctx.navigate(
+          this.roomConfig
+            ? 'room'
+            : this.mode === 'campaign'
+              ? 'puzzles'
+              : this.mode === 'endgame'
+                ? 'endgames'
+                : 'lobby'
+        );
       },
     });
 

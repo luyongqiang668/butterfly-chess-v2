@@ -16,6 +16,7 @@ import { Store } from '../systems/Store';
 export type SceneName =
   | 'lobby'
   | 'game'
+  | 'room'
   | 'shop'
   | 'checkin'
   | 'puzzles'
@@ -26,11 +27,22 @@ export type SceneName =
 
 export type GameMode = 'campaign' | 'endgame' | 'ranked' | 'ai' | 'local2p';
 
+export type RoomRulePreset = 'classic' | 'timed90' | 'capture5';
+
+export interface RoomMatchConfig {
+  roomCode: string;
+  opponentName: string;
+  isLocal2P: boolean;
+  rulePreset: RoomRulePreset;
+  startingPlayer: 1 | 2;
+}
+
 export interface GameLaunchConfig {
   mode: GameMode;
   difficulty?: AIDifficulty;
   campaignLevel?: CampaignLevel;
   endgame?: EndgamePuzzle;
+  roomConfig?: RoomMatchConfig;
 }
 
 export interface Scene {
@@ -128,6 +140,8 @@ export class SceneManager {
     this.activeScene?.onExit?.();
     this.activeName = name;
     this.activeScene = next;
+    const mood = name === 'game' ? 'game' : name === 'room' ? 'room' : 'lobby';
+    this.ctx.audio.setSceneContext(this.ctx.store.profile.selectedTheme, mood);
     this.activeScene.onEnter?.(params);
   }
 

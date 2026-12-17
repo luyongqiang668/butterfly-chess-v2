@@ -164,9 +164,24 @@ export class ProfileScene implements Scene {
       onTap: () => void;
     }[] = [
       {
+        id: 'profile_bgm',
+        title: '场景背景音乐',
+        sub: `随主题自动切换配乐（当前：${theme.name}）`,
+        pillText: profile.bgmEnabled ? '已开启' : '已关闭',
+        pillBg: profile.bgmEnabled ? 'rgba(43, 150, 94, 0.16)' : 'rgba(130, 95, 62, 0.14)',
+        pillColor: profile.bgmEnabled ? '#248250' : pal.textSecondary,
+        onTap: () => {
+          profile.bgmEnabled = !profile.bgmEnabled;
+          this.ctx.audio.setBgmEnabled(profile.bgmEnabled);
+          this.ctx.store.save();
+          if (profile.soundEnabled) this.ctx.audio.playTap();
+          this.ctx.showToast(profile.bgmEnabled ? '场景背景音乐已开启' : '背景音乐已关闭');
+        },
+      },
+      {
         id: 'profile_sound',
-        title: '游戏音效',
-        sub: '落子、连跳吃子与通关结算音效',
+        title: '棋盘物理音效',
+        sub: '实木/玉石落子、连跳和弦与结算音效',
         pillText: profile.soundEnabled ? '已开启' : '已静音',
         pillBg: profile.soundEnabled ? 'rgba(43, 150, 94, 0.16)' : 'rgba(130, 95, 62, 0.14)',
         pillColor: profile.soundEnabled ? '#248250' : pal.textSecondary,
@@ -175,12 +190,12 @@ export class ProfileScene implements Scene {
           this.ctx.audio.enabled = profile.soundEnabled;
           this.ctx.store.save();
           if (profile.soundEnabled) this.ctx.audio.playTap();
-          this.ctx.showToast(profile.soundEnabled ? '音效已开启' : '已切换静音模式');
+          this.ctx.showToast(profile.soundEnabled ? '棋盘音效已开启' : '棋盘音效已静音');
         },
       },
       {
         id: 'profile_shop',
-        title: '我的皮肤主题',
+        title: '我的皮肤与配乐主题',
         sub: `当前：${theme.name}（已解锁 ${profile.unlockedThemes.length}/4 套）`,
         pillText: '去更换 ›',
         pillBg: 'rgba(226, 91, 59, 0.14)',
@@ -188,18 +203,6 @@ export class ProfileScene implements Scene {
         onTap: () => {
           this.ctx.audio.playTap();
           this.ctx.navigate('shop');
-        },
-      },
-      {
-        id: 'profile_leaderboard',
-        title: '三层排行榜',
-        sub: `好友插旗 / ${profile.province}队省份榜 / 30人周赛`,
-        pillText: '去查看 ›',
-        pillBg: 'rgba(47, 117, 188, 0.14)',
-        pillColor: '#26619F',
-        onTap: () => {
-          this.ctx.audio.playTap();
-          this.ctx.navigate('leaderboard');
         },
       },
       {

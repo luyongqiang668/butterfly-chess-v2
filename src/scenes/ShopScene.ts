@@ -209,7 +209,8 @@ export class ShopScene implements Scene {
           onTap: () => {
             this.ctx.audio.playSelect();
             this.ctx.store.selectTheme(th.id);
-            this.ctx.showToast(`已装备【${th.name}】主题皮肤`);
+            this.ctx.audio.setSceneContext(th.id, 'lobby');
+            this.ctx.showToast(`已装备【${th.name}】主题与专属配乐`);
           },
         });
       }

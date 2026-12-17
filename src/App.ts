@@ -7,6 +7,7 @@ import { LeaderboardScene } from './scenes/LeaderboardScene';
 import { LobbyScene } from './scenes/LobbyScene';
 import { ProfileScene } from './scenes/ProfileScene';
 import { PuzzleSelectScene } from './scenes/PuzzleSelectScene';
+import { RoomScene } from './scenes/RoomScene';
 import { SceneManager } from './scenes/SceneManager';
 import { ShopScene } from './scenes/ShopScene';
 import { AdManager } from './systems/AdManager';
@@ -45,6 +46,8 @@ export class ButterflyChessApp {
     this.store = new Store(platform, this.analytics);
     this.audio = new AudioManager();
     this.audio.enabled = this.store.profile.soundEnabled;
+    this.audio.bgmEnabled = this.store.profile.bgmEnabled;
+    this.audio.setSceneContext(this.store.profile.selectedTheme, 'lobby');
     this.assets = new AssetLoader(platform);
     this.adManager = new AdManager(platform, this.analytics);
     this.leaderboard = new LeaderboardManager(platform, this.store);
@@ -66,6 +69,7 @@ export class ButterflyChessApp {
 
     this.scenes.register('lobby', new LobbyScene(this.scenes.ctx));
     this.scenes.register('game', new GameScene(this.scenes.ctx));
+    this.scenes.register('room', new RoomScene(this.scenes.ctx));
     this.scenes.register('shop', new ShopScene(this.scenes.ctx));
     this.scenes.register('checkin', new CheckInScene(this.scenes.ctx));
     this.scenes.register('puzzles', new PuzzleSelectScene(this.scenes.ctx));

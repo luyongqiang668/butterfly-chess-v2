@@ -44,6 +44,7 @@ export interface PlayerProfile {
   provinceTodayCount: number;
   weeklyClears: number;
   soundEnabled: boolean;
+  bgmEnabled: boolean;
   seenRulesGuide: boolean;
 }
 
@@ -89,6 +90,7 @@ function defaultProfile(): PlayerProfile {
     provinceTodayCount: 0,
     weeklyClears: 0,
     soundEnabled: true,
+    bgmEnabled: true,
     seenRulesGuide: false,
   };
 }

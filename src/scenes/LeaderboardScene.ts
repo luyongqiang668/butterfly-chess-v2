@@ -179,12 +179,29 @@ export class LeaderboardScene implements Scene {
       c.restore();
     });
 
-    const shareRect = drawTactileButton(c, 56, viewH - 114, viewW - 112, 76, '分享到微信群 · 炫耀闯关进度', {
-      bgTop: '#38B86D',
-      bgBottom: '#239453',
-      lipColor: '#166E3C',
+    const halfW = (viewW - 96) / 2;
+    const roomRect = drawTactileButton(c, 40, viewH - 114, halfW, 76, '建房邀请约战', {
+      bgTop: '#1AD16B',
+      bgBottom: '#07B455',
+      lipColor: '#05863F',
       textColor: '#FFFFFF',
-      fontSize: 26,
+      fontSize: 24,
+    });
+    this.hits.push({
+      id: 'lb_open_room',
+      rect: roomRect,
+      onTap: () => {
+        this.ctx.audio.playTap();
+        this.ctx.navigate('room', { mode: 'wechat' });
+      },
+    });
+
+    const shareRect = drawTactileButton(c, 56 + halfW, viewH - 114, halfW, 76, '分享炫耀进度', {
+      bgTop: '#EF6D45',
+      bgBottom: '#D64827',
+      lipColor: '#9E3017',
+      textColor: '#FFFFFF',
+      fontSize: 24,
     });
     this.hits.push({
       id: 'lb_share_friends',
