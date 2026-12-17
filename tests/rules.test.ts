@@ -263,3 +263,41 @@ test('Jump lookup table is symmetric', () => {
     }
   }
 });
+
+test('AI actively advances and breaks deadlocks instead of passively turtling in back rows', () => {
+  // Standoff position: P2 has safe back-row shuffles (0->1, 3->4) and active forward moves (6->9, 7->9, 8->9)
+  const board = new Array(19).fill(0) as (0 | 1 | 2)[];
+  for (const n of [0, 3, 6, 7, 8]) board[n] = 2;
+  for (const n of [10, 11, 12, 13, 14, 17]) board[n] = 1;
+
+  for (const diff of ['rookie', 'easy', 'medium', 'hard'] as const) {
+    const s = createInitialState(2, board);
+    s.movesSinceCapture = 6;
+    const move = chooseAIMove(s, diff);
+    assert.ok(move, `AI (${diff}) must return a legal move`);
+    const fromRow = NODES[move.from].row;
+    const toRow = NODES[move.finalTo].row;
+    assert.ok(
+      toRow > fromRow || move.capturedNodes.length > 0,
+      `AI (${diff}) should break deadlock by advancing/attacking, got ${move.from}(row ${fromRow}) -> ${move.finalTo}(row ${toRow})`
+    );
+  }
+
+  // Full 9v9 playtest where P1 plays cautiously: AI must still engage & trigger captures within 16 plies
+  for (const diff of ['rookie', 'easy', 'medium', 'hard'] as const) {
+    let cur = createInitialState(1);
+    let totalCaptures = 0;
+    for (let ply = 0; ply < 18 && cur.status === 'playing'; ply++) {
+      const m = chooseAIMove(cur, cur.currentPlayer === 2 ? diff : 'medium')!;
+      assert.ok(m, `Ply ${ply} on ${diff} must have a move`);
+      cur = applyTurnPath(cur, m);
+      totalCaptures = cur.p1Captured + cur.p2Captured;
+    }
+    assert.ok(
+      totalCaptures >= 2,
+      `Full 9v9 game vs AI (${diff}) should engage actively (expected >=2 captures within 18 plies, got ${totalCaptures})`
+    );
+    assert.notEqual(cur.status, 'draw_repetition', `AI (${diff}) must not stall into repetition draw`);
+  }
+});
+
