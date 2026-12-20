@@ -270,11 +270,28 @@ export class AudioManager {
   }
 
   private setupWeChatAndMobileUnlock(): void {
-    if (typeof wx !== 'undefined' && typeof wx.setInnerAudioOption === 'function') {
-      try {
-        wx.setInnerAudioOption({ obeyMuteSwitch: false });
-      } catch {
-        // ignore
+    if (typeof wx !== 'undefined') {
+      if (typeof wx.setInnerAudioOption === 'function') {
+        try {
+          wx.setInnerAudioOption({ obeyMuteSwitch: false });
+        } catch {
+          // ignore
+        }
+      }
+      if (typeof wx.onHide === 'function') {
+        wx.onHide(() => {
+          this.pageHidden = true;
+          this.stopBgmScheduler();
+        });
+      }
+      if (typeof wx.onShow === 'function') {
+        wx.onShow(() => {
+          this.pageHidden = false;
+          if (this.ctx && (this.enabled || this.bgmEnabled)) {
+            if (this.ctx.state !== 'running') this.ctx.resume().catch(() => {});
+            if (this.bgmEnabled) this.ensureBgmScheduler();
+          }
+        });
       }
     }
 

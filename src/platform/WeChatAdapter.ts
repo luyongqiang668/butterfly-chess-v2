@@ -1,7 +1,11 @@
+import { APP_CONFIG, AdSlotId } from '../config/gameSystems';
 import { CanvasLike, ImageLike, PlatformAdapter, TouchPoint } from './PlatformAdapter';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 declare const wx: any;
+
+const SHARE_TITLE_DEFAULT = '蝴蝶棋 2.0 · 19点沙漏爽快连跳，快来和我冲 30 关！';
+const SHARE_IMAGE_URL = 'assets/share_cover.png';
 
 export class WeChatAdapter implements PlatformAdapter {
   readonly name = 'wechat' as const;
@@ -19,8 +23,25 @@ export class WeChatAdapter implements PlatformAdapter {
     this.canvas.width = Math.round(this.width * this.dpr);
     this.canvas.height = Math.round(this.height * this.dpr);
 
+    // Enable passive share menu & register required WeChat Mini Game share handlers
     if (typeof wx.showShareMenu === 'function') {
-      wx.showShareMenu({ withShareTicket: true, menus: ['shareAppMessage', 'shareTimeline'] });
+      try {
+        wx.showShareMenu({ withShareTicket: true, menus: ['shareAppMessage', 'shareTimeline'] });
+      } catch {
+        // ignore
+      }
+    }
+    if (typeof wx.onShareAppMessage === 'function') {
+      wx.onShareAppMessage(() => ({
+        title: SHARE_TITLE_DEFAULT,
+        imageUrl: SHARE_IMAGE_URL,
+      }));
+    }
+    if (typeof wx.onShareTimeline === 'function') {
+      wx.onShareTimeline(() => ({
+        title: SHARE_TITLE_DEFAULT,
+        imageUrl: SHARE_IMAGE_URL,
+      }));
     }
   }
 
@@ -96,22 +117,31 @@ export class WeChatAdapter implements PlatformAdapter {
     }
   }
 
-  showRewardedVideoAd(_scene: string): Promise<boolean> {
+  showRewardedVideoAd(scene: string): Promise<boolean> {
     return new Promise((resolve) => {
-      // Replace adUnitId with production WeChat Traffic Master adUnitId before release
-      const adUnitId = 'adunit-butterfly-chess-v2-demo';
-      if (typeof wx.createRewardedVideoAd === 'function' && adUnitId.startsWith('adunit-') && !adUnitId.endsWith('-demo')) {
-        const ad = wx.createRewardedVideoAd({ adUnitId });
-        const onClose = (res: { isEnded?: boolean }) => {
-          ad.offClose(onClose);
-          resolve(Boolean(res && res.isEnded));
-        };
-        ad.onClose(onClose);
-        ad.show().catch(() => {
-          ad.load().then(() => ad.show()).catch(() => resolve(true));
-        });
+      const slotMap = APP_CONFIG.ad_unit_ids as Record<string, string>;
+      const adUnitId = slotMap[scene as AdSlotId] ?? '';
+      const isRealUnit =
+        adUnitId.startsWith('adunit-') &&
+        !adUnitId.endsWith('-reserved') &&
+        !adUnitId.endsWith('-demo');
+
+      if (typeof wx.createRewardedVideoAd === 'function' && isRealUnit) {
+        try {
+          const ad = wx.createRewardedVideoAd({ adUnitId });
+          const onClose = (res: { isEnded?: boolean }) => {
+            ad.offClose(onClose);
+            resolve(Boolean(res && res.isEnded));
+          };
+          ad.onClose(onClose);
+          ad.show().catch(() => {
+            ad.load().then(() => ad.show()).catch(() => resolve(true));
+          });
+        } catch {
+          resolve(true);
+        }
       } else {
-        // Development / DevTools preview fallback
+        // V1.0 zero-ad or unconfigured Traffic Master fallback
         resolve(true);
       }
     });
@@ -120,7 +150,14 @@ export class WeChatAdapter implements PlatformAdapter {
   shareInvite(title: string): Promise<boolean> {
     return new Promise((resolve) => {
       if (typeof wx.shareAppMessage === 'function') {
-        wx.shareAppMessage({ title });
+        try {
+          wx.shareAppMessage({
+            title: title || SHARE_TITLE_DEFAULT,
+            imageUrl: SHARE_IMAGE_URL,
+          });
+        } catch {
+          // ignore
+        }
       }
       resolve(true);
     });
@@ -137,30 +174,36 @@ export class WeChatAdapter implements PlatformAdapter {
     }[]
   > {
     return new Promise((resolve) => {
+      // Note: wx.getFriendCloudStorage is only available in OpenDataContext;
+      // guard safely in the main domain so WeChat DevTools never throws.
       if (typeof wx.getFriendCloudStorage === 'function') {
-        wx.getFriendCloudStorage({
-          keyList: ['cleared_level', 'total_stars'],
-          success: (res: { data?: any[] }) => {
-            const palette = ['#E86B4A', '#3CA678', '#4A8FE2', '#D9942A', '#9A63C9', '#3AA6B8'];
-            const list = (res.data || []).map((item: any, idx: number) => {
-              const kv: Record<string, number> = {};
-              for (const entry of item.KVDataList || []) {
-                kv[entry.key] = Number(entry.value) || 0;
-              }
-              const name = String(item.nickname || `微信好友${idx + 1}`);
-              return {
-                id: String(item.openid || `wx_friend_${idx}`),
-                nickname: name,
-                avatarColor: palette[idx % palette.length],
-                avatarChar: name.slice(0, 1),
-                clearedLevel: kv.cleared_level || 1,
-                totalStars: kv.total_stars || 3,
-              };
-            });
-            resolve(list);
-          },
-          fail: () => resolve([]),
-        });
+        try {
+          wx.getFriendCloudStorage({
+            keyList: ['cleared_level', 'total_stars'],
+            success: (res: { data?: any[] }) => {
+              const palette = ['#E86B4A', '#3CA678', '#4A8FE2', '#D9942A', '#9A63C9', '#3AA6B8'];
+              const list = (res.data || []).map((item: any, idx: number) => {
+                const kv: Record<string, number> = {};
+                for (const entry of item.KVDataList || []) {
+                  kv[entry.key] = Number(entry.value) || 0;
+                }
+                const name = String(item.nickname || `微信好友${idx + 1}`);
+                return {
+                  id: String(item.openid || `wx_friend_${idx}`),
+                  nickname: name,
+                  avatarColor: palette[idx % palette.length],
+                  avatarChar: name.slice(0, 1),
+                  clearedLevel: kv.cleared_level || 1,
+                  totalStars: kv.total_stars || 3,
+                };
+              });
+              resolve(list);
+            },
+            fail: () => resolve([]),
+          });
+        } catch {
+          resolve([]);
+        }
       } else {
         resolve([]);
       }

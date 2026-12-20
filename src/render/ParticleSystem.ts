@@ -321,7 +321,7 @@ export class ParticleSystem {
       ctx.font = '900 20px sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText('¥', 0, 1);
+      ctx.fillText('币', 0, 1);
       ctx.restore();
     }
 

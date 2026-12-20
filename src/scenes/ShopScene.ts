@@ -290,21 +290,37 @@ export class ShopScene implements Scene {
         onTap: () => this.tryCoinUnlock(th, coinPrice),
       });
     } else if (th.id === 'guochao') {
-      const r1 = drawTactileButton(c, rx, btnY, halfBtn, 60, `¥${th.unlock.priceYuan ?? 18} 限时直购`, {
-        bgTop: '#D94B38',
-        bgBottom: '#B52D1E',
-        lipColor: '#7E1A10',
-        textColor: '#FFF8E6',
-        fontSize: 20,
-      });
+      const passLv = this.ctx.store.getPassLevel();
+      const canPassUnlock = passLv >= (th.unlock.passLevelRequired ?? 5);
+      const r1 = drawTactileButton(
+        c,
+        rx,
+        btnY,
+        halfBtn,
+        60,
+        canPassUnlock ? '战令 Lv.5 免费领' : `战令 Lv.${passLv}/5 领`,
+        {
+          bgTop: '#D94B38',
+          bgBottom: '#B52D1E',
+          lipColor: '#7E1A10',
+          textColor: '#FFF8E6',
+          fontSize: 20,
+        }
+      );
       this.hits.push({
-        id: 'unlock_guochao_iap',
+        id: 'unlock_guochao_pass',
         rect: r1,
         onTap: () => {
-          this.ctx.audio.playUnlock();
-          this.ctx.platform.logApiCall('wx.requestMidasPayment', 'item="guochao_skin_18" amount=1800分 (模拟支付成功)');
-          this.ctx.store.unlockTheme('guochao', 'purchase');
-          this.ctx.showToast('模拟直购成功！已解锁【国潮福运】并附赠金纹盘面');
+          if (canPassUnlock) {
+            this.ctx.audio.playUnlock();
+            this.ctx.store.unlockTheme('guochao', 'pass');
+            this.ctx.audio.setSceneContext('guochao', 'lobby');
+            this.ctx.showToast('恭喜！战令达标免费解锁【国潮福运】');
+          } else {
+            this.ctx.audio.playTap();
+            this.ctx.navigate('checkin');
+            this.ctx.showToast('完成每日签到与对局任务升级战令即可免费领！');
+          }
         },
       });
 

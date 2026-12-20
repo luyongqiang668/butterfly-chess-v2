@@ -167,11 +167,10 @@ export const THEMES: readonly SkinTheme[] = [
     captureSoundStyle: 'jade',
     unlock: {
       type: 'vip_or_pass',
-      priceYuan: 18,
       coinsPrice: 1200,
       passLevelRequired: 5,
-      tag: '¥18 珍稀/战令',
-      unlockHint: '¥18 限时直购、1200 金币或战令 Lv.5 领取',
+      tag: '战令/金币兑换',
+      unlockHint: '1200 金币兑换或战令 Lv.5 免费领取',
     },
     palette: {
       pageBgTop: '#F8EFE6',

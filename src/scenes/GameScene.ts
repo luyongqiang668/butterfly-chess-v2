@@ -1208,7 +1208,7 @@ export class GameScene implements Scene {
     });
 
     // Top-right Coin counter
-    drawPill(c, viewW - 182, 39, 154, 46, `¥ ${profile.coins}`, 'rgba(242, 178, 51, 0.22)', '#8A5400', 21);
+    drawPill(c, viewW - 182, 39, 154, 46, `币 ${profile.coins}`, 'rgba(242, 178, 51, 0.22)', '#8A5400', 21);
 
     // Row 2: Mission Bar for Full-Board Campaign (Tiantian Aixiaochu / Lianliankan style!)
     const cardY = 102;

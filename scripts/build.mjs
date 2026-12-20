@@ -47,13 +47,18 @@ async function buildMiniGame() {
   // Copy WeChat Mini Game config templates + remote strategy JSONs
   const tplDir = path.join(ROOT, 'miniprogram-template');
   for (const f of fs.readdirSync(tplDir)) {
+    if (f === 'share_cover.png') continue;
     fs.copyFileSync(path.join(tplDir, f), path.join(DIST_MINI, f));
   }
   fs.copyFileSync(path.join(ROOT, 'src', 'config', 'app_config.json'), path.join(DIST_MINI, 'app_config.json'));
   fs.copyFileSync(path.join(ROOT, 'src', 'config', 'game_systems_v1.json'), path.join(DIST_MINI, 'game_systems_v1.json'));
 
-  // Copy crisp PNG piece sprites (universal iOS/Android WeChat compatibility)
+  // Copy crisp PNG piece sprites + 5:4 share cover (universal iOS/Android WeChat compatibility)
   copyPieces(path.join(DIST_MINI, 'assets', 'pieces'), '.png');
+  const shareCoverSrc = path.join(tplDir, 'share_cover.png');
+  if (fs.existsSync(shareCoverSrc)) {
+    fs.copyFileSync(shareCoverSrc, path.join(DIST_MINI, 'assets', 'share_cover.png'));
+  }
 
   const sizeKb = (dirSizeBytes(DIST_MINI) / 1024).toFixed(1);
   console.log(`[minigame] Built dist/minigame/ -> Total package size: ${sizeKb} KB (Limit: 4096 KB)`);

@@ -92,7 +92,7 @@ export class ProfileScene implements Scene {
       178,
       heroY + 102
     );
-    c.fillText(`${profile.province}队 · 金币 ¥${profile.coins} · 最高连跳 ×${Math.max(1, profile.maxCombo)}`, 178, heroY + 138);
+    c.fillText(`${profile.province}队 · 金币 ${profile.coins} · 最高连跳 ×${Math.max(1, profile.maxCombo)}`, 178, heroY + 138);
     c.restore();
 
     // Stats Grid (3 Cards)

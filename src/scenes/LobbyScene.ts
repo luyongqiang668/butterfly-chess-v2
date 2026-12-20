@@ -105,7 +105,7 @@ export class LobbyScene implements Scene {
     c.font = '900 20px sans-serif';
     c.textAlign = 'center';
     c.textBaseline = 'middle';
-    c.fillText('¥', 448, topY + 44);
+    c.fillText('币', 448, topY + 44);
     c.fillStyle = pal.textPrimary;
     c.font = '800 24px "PingFang SC", sans-serif';
     c.textAlign = 'left';
