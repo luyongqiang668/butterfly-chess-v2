@@ -12,6 +12,7 @@ import { SceneManager } from './scenes/SceneManager';
 import { ShopScene } from './scenes/ShopScene';
 import { AdManager } from './systems/AdManager';
 import { Analytics } from './systems/Analytics';
+import { ApiClient } from './systems/ApiClient';
 import { AssetLoader } from './systems/AssetLoader';
 import { AudioManager } from './systems/AudioManager';
 import { LeaderboardManager } from './systems/Leaderboard';
@@ -25,6 +26,7 @@ export class ButterflyChessApp {
   public readonly assets: AssetLoader;
   public readonly adManager: AdManager;
   public readonly leaderboard: LeaderboardManager;
+  public readonly apiClient: ApiClient;
   public readonly scenes: SceneManager;
 
   private ctx2d: CanvasRenderingContext2D;
@@ -38,10 +40,15 @@ export class ButterflyChessApp {
   private fpsCounter = 0;
   private fpsTimer = 0;
   private onFpsUpdate?: (fps: number) => void;
+  private onConfigSync?: () => void;
 
-  constructor(platform: PlatformAdapter, opts?: { onFpsUpdate?: (fps: number) => void }) {
+  constructor(
+    platform: PlatformAdapter,
+    opts?: { onFpsUpdate?: (fps: number) => void; onConfigSync?: () => void }
+  ) {
     this.platform = platform;
     this.onFpsUpdate = opts?.onFpsUpdate;
+    this.onConfigSync = opts?.onConfigSync;
     this.analytics = new Analytics(platform);
     this.store = new Store(platform, this.analytics);
     this.audio = new AudioManager();
@@ -51,6 +58,13 @@ export class ButterflyChessApp {
     this.assets = new AssetLoader(platform);
     this.adManager = new AdManager(platform, this.analytics);
     this.leaderboard = new LeaderboardManager(platform, this.store);
+    this.apiClient = new ApiClient(platform);
+
+    this.store.setCloudHooks({
+      onSave: (profile) => this.apiClient.scheduleProfileSync(profile),
+      onMatchEnd: (payload) => this.apiClient.reportMatch(this.store.profile.nickname, payload),
+    });
+    this.analytics.onEvent((ev) => this.apiClient.reportEvent(ev));
 
     const canvas = platform.getCanvas();
     const ctx2d = canvas.getContext('2d');
@@ -65,6 +79,7 @@ export class ButterflyChessApp {
       assets: this.assets,
       adManager: this.adManager,
       leaderboard: this.leaderboard,
+      apiClient: this.apiClient,
     });
 
     this.scenes.register('lobby', new LobbyScene(this.scenes.ctx));
@@ -118,6 +133,7 @@ export class ButterflyChessApp {
 
   start(): void {
     this.leaderboard.refreshFriends();
+    void this.apiClient.init(this.store, this.adManager, () => this.onConfigSync?.());
     this.assets
       .preloadAll((done, total) => {
         this.loadProgress = done / Math.max(1, total);

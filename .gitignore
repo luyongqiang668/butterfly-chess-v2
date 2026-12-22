@@ -1,4 +1,6 @@
 node_modules/
 assets/raw/
 tests/rules.test.mjs
+tests/server.test.mjs
+server/data/
 .DS_Store

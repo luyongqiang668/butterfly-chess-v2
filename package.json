@@ -7,8 +7,12 @@
     "build": "node scripts/build.mjs",
     "build:minigame": "node scripts/build.mjs --target=minigame",
     "build:web": "node scripts/build.mjs --target=web",
+    "build:server": "node scripts/build.mjs --target=server",
+    "server": "node scripts/build.mjs --target=server && node dist/server/index.mjs",
     "typecheck": "tsc --noEmit",
-    "test": "node --test tests/rules.test.mjs"
+    "test": "npx esbuild tests/rules.test.ts --bundle --platform=node --format=esm --outfile=tests/rules.test.mjs && node --test tests/rules.test.mjs",
+    "test:server": "npx esbuild tests/server.test.ts --bundle --platform=node --format=esm --target=node22 --external:node:* --outfile=tests/server.test.mjs && node --test tests/server.test.mjs",
+    "test:all": "npm run test && npm run test:server"
   },
   "devDependencies": {
     "esbuild": "^0.24.0",

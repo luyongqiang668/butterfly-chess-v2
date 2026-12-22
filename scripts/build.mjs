@@ -112,6 +112,23 @@ async function buildWeb() {
   console.log(`[web] Built dist/web/ & docs/ (${webKb} KB) & standalone preview (${standKb} KB)`);
 }
 
+async function buildServer() {
+  const DIST_SERVER = path.join(ROOT, 'dist', 'server');
+  ensureDir(DIST_SERVER);
+  const outFile = path.join(DIST_SERVER, 'index.mjs');
+  await esbuild.build({
+    entryPoints: [path.join(ROOT, 'server', 'index.ts')],
+    bundle: true,
+    platform: 'node',
+    format: 'esm',
+    target: ['node22'],
+    external: ['node:*'],
+    outfile: outFile,
+  });
+  const kb = (fs.statSync(outFile).size / 1024).toFixed(1);
+  console.log(`[server] Built dist/server/index.mjs (${kb} KB, Node 22 built-in SQLite)`);
+}
+
 const args = process.argv.slice(2);
 const targetArg = args.find((a) => a.startsWith('--target='))?.split('=')[1] ?? 'all';
 
@@ -119,7 +136,10 @@ if (targetArg === 'minigame') {
   await buildMiniGame();
 } else if (targetArg === 'web') {
   await buildWeb();
+} else if (targetArg === 'server') {
+  await buildServer();
 } else {
   await buildMiniGame();
   await buildWeb();
+  await buildServer();
 }

@@ -1,0 +1,1257 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>蝴蝶棋 2.0 · 游戏运营管理后台</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%23C94827'/%3E%3Cpath d='M14 14 L50 14 L32 32 Z M14 50 L50 50 L32 32 Z' fill='%23FFF5E4'/%3E%3Ccircle cx='32' cy='32' r='6' fill='%23F4B400'/%3E%3C/svg%3E" />
+  <style>
+    :root {
+      --bg: #F5EFE6;
+      --surface: #FFFDF9;
+      --surface-2: #F7F0E5;
+      --sidebar: #2A1D15;
+      --sidebar-hover: rgba(255, 240, 220, 0.08);
+      --border: rgba(112, 78, 46, 0.16);
+      --text: #3A2416;
+      --muted: #7F634C;
+      --accent: #D95333;
+      --accent-dark: #B93E21;
+      --ok: #26945C;
+      --warn: #D98218;
+      --danger: #D63B3B;
+      --info: #2F75BC;
+      --shadow: 0 10px 28px rgba(52, 31, 14, 0.08);
+    }
+
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      min-height: 100vh;
+      background: var(--bg);
+      color: var(--text);
+      font-family: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", -apple-system, BlinkMacSystemFont, sans-serif;
+    }
+
+    button, input, select, textarea { font-family: inherit; }
+
+    /* Login Overlay */
+    .login-wrap {
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+      background: radial-gradient(circle at 20% 20%, #FAF3E8 0%, #E7D8C3 100%);
+    }
+    .login-card {
+      width: min(440px, 100%);
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 26px;
+      padding: 34px 32px;
+      box-shadow: 0 24px 56px rgba(56, 33, 14, 0.16);
+    }
+    .brand-row {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      margin-bottom: 8px;
+    }
+    .brand-icon {
+      width: 44px;
+      height: 44px;
+      border-radius: 14px;
+      background: linear-gradient(135deg, #EF6D45, #C83E2B);
+      color: #FFF;
+      display: grid;
+      place-items: center;
+      font-weight: 900;
+      font-size: 20px;
+    }
+    .login-card h1 { margin: 0; font-size: 22px; font-weight: 900; }
+    .login-sub { margin: 4px 0 22px; font-size: 13px; color: var(--muted); }
+    .field { margin-bottom: 14px; }
+    .field label { display: block; font-size: 12px; font-weight: 700; color: var(--muted); margin-bottom: 6px; }
+    .input {
+      width: 100%;
+      padding: 11px 14px;
+      border-radius: 12px;
+      border: 1px solid var(--border);
+      background: #FFF;
+      color: var(--text);
+      font-size: 14px;
+      outline: none;
+    }
+    .input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(217, 83, 51, 0.12); }
+
+    .btn {
+      border: 1px solid var(--border);
+      background: #FFF;
+      color: var(--text);
+      border-radius: 12px;
+      padding: 10px 16px;
+      font-size: 13px;
+      font-weight: 700;
+      cursor: pointer;
+      transition: background 0.15s, transform 0.1s;
+    }
+    .btn:hover { background: var(--surface-2); }
+    .btn:active { transform: translateY(1px); }
+    .btn.primary {
+      background: var(--accent);
+      color: #FFF;
+      border-color: transparent;
+    }
+    .btn.primary:hover { background: var(--accent-dark); }
+    .btn.ok { background: var(--ok); color: #FFF; border-color: transparent; }
+    .btn.danger { background: var(--danger); color: #FFF; border-color: transparent; }
+    .btn.sm { padding: 6px 12px; font-size: 12px; border-radius: 9px; }
+    .btn.full { width: 100%; padding: 13px; font-size: 15px; }
+
+    .err-msg { color: var(--danger); font-size: 12px; margin: 8px 0 0; min-height: 18px; }
+    .hint-box {
+      margin-top: 16px;
+      padding: 10px 12px;
+      border-radius: 12px;
+      background: var(--surface-2);
+      font-size: 12px;
+      color: var(--muted);
+      line-height: 1.55;
+    }
+
+    /* App Shell */
+    .app-shell { display: none; min-height: 100vh; }
+    .app-shell.active { display: flex; }
+
+    .sidebar {
+      width: 248px;
+      flex: 0 0 248px;
+      background: var(--sidebar);
+      color: #F6EBDC;
+      display: flex;
+      flex-direction: column;
+      padding: 22px 14px;
+    }
+    .sb-brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 4px 10px 20px;
+      border-bottom: 1px solid rgba(255, 240, 220, 0.1);
+      margin-bottom: 14px;
+    }
+    .sb-brand strong { font-size: 17px; display: block; }
+    .sb-brand span { font-size: 11px; color: rgba(246, 235, 220, 0.6); }
+
+    .nav-btn {
+      width: 100%;
+      border: 0;
+      background: transparent;
+      color: rgba(246, 235, 220, 0.78);
+      text-align: left;
+      padding: 12px 14px;
+      border-radius: 12px;
+      font-size: 14px;
+      font-weight: 700;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 4px;
+    }
+    .nav-btn:hover { background: var(--sidebar-hover); color: #FFF; }
+    .nav-btn.active { background: var(--accent); color: #FFF; }
+    .nav-badge {
+      font-size: 11px;
+      padding: 2px 8px;
+      border-radius: 99px;
+      background: rgba(255,255,255,0.16);
+    }
+
+    .sb-footer {
+      margin-top: auto;
+      padding-top: 14px;
+      border-top: 1px solid rgba(255, 240, 220, 0.1);
+      font-size: 12px;
+      color: rgba(246, 235, 220, 0.65);
+    }
+
+    .main {
+      flex: 1;
+      min-width: 0;
+      padding: 24px 28px 40px;
+      overflow-x: hidden;
+    }
+
+    .topbar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 12px;
+      margin-bottom: 22px;
+    }
+    .topbar h2 { margin: 0; font-size: 23px; font-weight: 900; }
+    .topbar-right { display: flex; align-items: center; gap: 10px; }
+
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 5px 12px;
+      border-radius: 99px;
+      font-size: 12px;
+      font-weight: 700;
+    }
+    .pill.ok { background: rgba(38, 148, 92, 0.14); color: var(--ok); }
+    .pill.warn { background: rgba(217, 130, 24, 0.16); color: var(--warn); }
+    .pill.danger { background: rgba(214, 59, 59, 0.14); color: var(--danger); }
+    .pill.info { background: rgba(47, 117, 188, 0.14); color: var(--info); }
+
+    /* Cards & Grids */
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+      gap: 14px;
+      margin-bottom: 20px;
+    }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 20px;
+      padding: 18px 20px;
+      box-shadow: var(--shadow);
+    }
+    .kpi-label { font-size: 12px; color: var(--muted); font-weight: 700; }
+    .kpi-val { font-size: 28px; font-weight: 900; margin-top: 6px; color: var(--text); }
+    .kpi-sub { font-size: 11px; color: var(--muted); margin-top: 4px; }
+
+    .grid-2 {
+      display: grid;
+      grid-template-columns: 1.4fr 1fr;
+      gap: 16px;
+      margin-bottom: 18px;
+    }
+
+    .card-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      margin-bottom: 14px;
+    }
+    .card-head h3 { margin: 0; font-size: 16px; font-weight: 800; }
+
+    /* Funnel bars */
+    .bar-row {
+      display: grid;
+      grid-template-columns: 74px 1fr 64px;
+      align-items: center;
+      gap: 10px;
+      margin-bottom: 10px;
+      font-size: 12px;
+    }
+    .bar-track {
+      height: 12px;
+      background: var(--surface-2);
+      border-radius: 99px;
+      overflow: hidden;
+    }
+    .bar-fill {
+      height: 100%;
+      border-radius: 99px;
+      background: linear-gradient(90deg, #F2A52C, #D95333);
+    }
+
+    /* Tables */
+    .toolbar {
+      display: flex;
+      gap: 10px;
+      flex-wrap: wrap;
+      margin-bottom: 14px;
+      align-items: center;
+    }
+    .table-wrap { overflow-x: auto; }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 13px;
+    }
+    th, td {
+      text-align: left;
+      padding: 11px 10px;
+      border-bottom: 1px solid rgba(112, 78, 46, 0.1);
+      white-space: nowrap;
+    }
+    th {
+      font-size: 12px;
+      color: var(--muted);
+      font-weight: 700;
+      background: var(--surface-2);
+    }
+    th:first-child { border-radius: 10px 0 0 10px; }
+    th:last-child { border-radius: 0 10px 10px 0; }
+    tr:hover td { background: rgba(247, 240, 229, 0.55); }
+
+    /* Config Form */
+    .form-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+      gap: 16px;
+    }
+    .switch-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 14px 16px;
+      border-radius: 14px;
+      background: var(--surface-2);
+      margin-bottom: 12px;
+    }
+    .switch-row strong { display: block; font-size: 14px; }
+    .switch-row span { font-size: 12px; color: var(--muted); }
+    .toggle {
+      width: 48px;
+      height: 28px;
+      appearance: none;
+      background: #C9B9A7;
+      border-radius: 99px;
+      position: relative;
+      cursor: pointer;
+      transition: background 0.2s;
+    }
+    .toggle:checked { background: var(--ok); }
+    .toggle::after {
+      content: "";
+      width: 22px;
+      height: 22px;
+      border-radius: 50%;
+      background: #FFF;
+      position: absolute;
+      top: 3px;
+      left: 3px;
+      transition: transform 0.2s;
+      box-shadow: 0 2px 5px rgba(0,0,0,0.2);
+    }
+    .toggle:checked::after { transform: translateX(20px); }
+
+    /* Modal */
+    .modal-bg {
+      position: fixed;
+      inset: 0;
+      background: rgba(24, 15, 9, 0.62);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+      z-index: 50;
+    }
+    .modal-bg.open { display: flex; }
+    .modal {
+      width: min(480px, 100%);
+      background: var(--surface);
+      border-radius: 22px;
+      padding: 24px;
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.28);
+    }
+    .modal h3 { margin: 0 0 16px; font-size: 18px; }
+    .modal-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 18px; }
+
+    .toast {
+      position: fixed;
+      top: 18px;
+      right: 22px;
+      background: #2A1D15;
+      color: #FFF7EA;
+      padding: 11px 18px;
+      border-radius: 12px;
+      font-size: 13px;
+      font-weight: 700;
+      box-shadow: 0 12px 30px rgba(0,0,0,0.24);
+      opacity: 0;
+      pointer-events: none;
+      transform: translateY(-8px);
+      transition: all 0.2s;
+      z-index: 100;
+    }
+    .toast.show { opacity: 1; transform: translateY(0); }
+
+    .tab-pane { display: none; }
+    .tab-pane.active { display: block; }
+
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+
+    @media (max-width: 900px) {
+      .app-shell.active { flex-direction: column; }
+      .sidebar { width: 100%; flex: none; padding: 14px; }
+      .nav-list { display: flex; gap: 6px; overflow-x: auto; }
+      .nav-btn { white-space: nowrap; width: auto; }
+      .grid-2 { grid-template-columns: 1fr; }
+      .main { padding: 16px; }
+    }
+  </style>
+</head>
+<body>
+  <div class="toast" id="toast"></div>
+
+  <!-- Login View -->
+  <div class="login-wrap" id="login-view">
+    <div class="login-card">
+      <div class="brand-row">
+        <div class="brand-icon">蝶</div>
+        <div>
+          <h1>蝴蝶棋 2.0 · 运营管理后台</h1>
+        </div>
+      </div>
+      <p class="login-sub">全栈 SQLite 数据管理、玩家资产发放、约战房间监控与 V1.0/V2.0 广告热更中心</p>
+
+      <div class="field">
+        <label for="inp-api-base">后端服务地址（同域部署留空即可）</label>
+        <input class="input" id="inp-api-base" placeholder="例如 http://localhost:3200（留空使用当前域名）" />
+      </div>
+      <div class="field">
+        <label for="inp-user">管理员账号</label>
+        <input class="input" id="inp-user" value="admin" />
+      </div>
+      <div class="field">
+        <label for="inp-pass">管理员密码</label>
+        <input class="input" id="inp-pass" type="password" value="butterfly2026" />
+      </div>
+      <button class="btn primary full" id="btn-login" type="button">登录运营后台</button>
+      <div class="err-msg" id="login-err"></div>
+
+      <div class="hint-box">
+        默认测试账号：<strong>admin</strong> / <strong>butterfly2026</strong>（生产环境请通过环境变量 <code>ADMIN_USER</code> / <code>ADMIN_PASS</code> 覆盖）。<br />
+        本地启动后端：<code>npm run server</code>，即可访问 <code>http://localhost:3200/admin</code>。
+      </div>
+    </div>
+  </div>
+
+  <!-- Main Admin Shell -->
+  <div class="app-shell" id="app-shell">
+    <aside class="sidebar">
+      <div class="sb-brand">
+        <div class="brand-icon">蝶</div>
+        <div>
+          <strong>蝴蝶棋 2.0</strong>
+          <span>运营与数据管理后台</span>
+        </div>
+      </div>
+      <div class="nav-list">
+        <button class="nav-btn active" data-tab="overview">数据总览</button>
+        <button class="nav-btn" data-tab="players">玩家管理 <span class="nav-badge" id="nb-players">0</span></button>
+        <button class="nav-btn" data-tab="rooms">对局与约战房 <span class="nav-badge" id="nb-rooms">0</span></button>
+        <button class="nav-btn" data-tab="analytics">PRD 5.1 埋点</button>
+        <button class="nav-btn" data-tab="config">远程热更与公告</button>
+        <button class="nav-btn" data-tab="audit">操作审计日志</button>
+      </div>
+      <div class="sb-footer">
+        <div id="sb-admin-name">当前管理员：admin</div>
+        <div style="margin-top:10px;display:flex;gap:8px;">
+          <a href="/" target="_blank" class="btn sm" style="text-decoration:none;flex:1;text-align:center;">打开游戏 H5</a>
+          <button class="btn sm" id="btn-logout" type="button">退出</button>
+        </div>
+      </div>
+    </aside>
+
+    <main class="main">
+      <div class="topbar">
+        <h2 id="page-title">运营数据总览</h2>
+        <div class="topbar-right">
+          <span class="pill ok" id="phase-pill">V1.0 零广告增长期</span>
+          <button class="btn sm" id="btn-refresh" type="button">刷新数据</button>
+        </div>
+      </div>
+
+      <!-- TAB 1: Overview -->
+      <section class="tab-pane active" id="tab-overview">
+        <div class="kpi-grid" id="kpi-cards"></div>
+        <div class="grid-2">
+          <div class="card">
+            <div class="card-head">
+              <h3>近 7 日对局与胜场趋势</h3>
+              <span class="pill info">实时 SQLite 聚合</span>
+            </div>
+            <div id="trend-chart"></div>
+          </div>
+          <div class="card">
+            <div class="card-head">
+              <h3>30 关完整冲关通过率漏斗</h3>
+              <span style="font-size:12px;color:var(--muted)">节点里程碑</span>
+            </div>
+            <div id="funnel-bars"></div>
+          </div>
+        </div>
+        <div class="grid-2">
+          <div class="card">
+            <div class="card-head">
+              <h3>玩法模式分布</h3>
+            </div>
+            <div id="mode-mix"></div>
+          </div>
+          <div class="card">
+            <div class="card-head">
+              <h3>PRD 5.1 核心埋点汇总</h3>
+            </div>
+            <div id="overview-events"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 2: Players -->
+      <section class="tab-pane" id="tab-players">
+        <div class="card">
+          <div class="toolbar">
+            <input class="input" id="player-search" style="max-width:260px;" placeholder="搜索昵称 / 玩家 ID / 省份…" />
+            <select class="input" id="player-status-filter" style="max-width:140px;">
+              <option value="">全部状态</option>
+              <option value="active">正常</option>
+              <option value="banned">已封禁</option>
+            </select>
+            <button class="btn primary" id="btn-search-players" type="button">查询</button>
+            <button class="btn" id="btn-export-csv" type="button" style="margin-left:auto;">导出玩家 CSV</button>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>玩家</th>
+                  <th>省份</th>
+                  <th>冲关进度</th>
+                  <th>残局进度</th>
+                  <th>金币</th>
+                  <th>道具卡</th>
+                  <th>皮肤数</th>
+                  <th>战绩 (胜/负)</th>
+                  <th>状态</th>
+                  <th>操作</th>
+                </tr>
+              </thead>
+              <tbody id="players-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 3: Rooms & Matches -->
+      <section class="tab-pane" id="tab-rooms">
+        <div class="card" style="margin-bottom:18px;">
+          <div class="card-head">
+            <h3>实时好友约战房间</h3>
+            <span style="font-size:12px;color:var(--muted)">支持管理员强制解散异常房间</span>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>房号</th>
+                  <th>房主</th>
+                  <th>受邀好友</th>
+                  <th>局规</th>
+                  <th>主题盘面</th>
+                  <th>状态</th>
+                  <th>更新时间</th>
+                  <th>操作</th>
+                </tr>
+              </thead>
+              <tbody id="rooms-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <h3>最近对局明细流水</h3>
+            <select class="input" id="match-mode-filter" style="max-width:170px;">
+              <option value="">全部玩法模式</option>
+              <option value="campaign">完整冲关 (campaign)</option>
+              <option value="endgame">残局挑战 (endgame)</option>
+              <option value="ranked">1v1 排位 (ranked)</option>
+              <option value="ai">AI 自由对战 (ai)</option>
+              <option value="local2p">同屏 2P (local2p)</option>
+            </select>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>时间</th>
+                  <th>玩家</th>
+                  <th>模式</th>
+                  <th>关卡</th>
+                  <th>结果</th>
+                  <th>星级</th>
+                  <th>步数/吃子</th>
+                  <th>最高连跳</th>
+                  <th>耗时</th>
+                  <th>金币</th>
+                </tr>
+              </thead>
+              <tbody id="matches-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 4: Analytics -->
+      <section class="tab-pane" id="tab-analytics">
+        <div class="kpi-grid" id="analytics-kpis"></div>
+        <div class="card">
+          <div class="card-head">
+            <h3>PRD 5.1 实时事件上报流水</h3>
+            <select class="input" id="analytics-event-filter" style="max-width:190px;">
+              <option value="">全部事件</option>
+              <option value="game_start">game_start (开局)</option>
+              <option value="ad_show">ad_show (广告触发)</option>
+              <option value="combo_jump">combo_jump (连跳)</option>
+              <option value="skin_unlock">skin_unlock (皮肤解锁)</option>
+              <option value="game_end">game_end (结算)</option>
+            </select>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>时间</th>
+                  <th>玩家 ID</th>
+                  <th>事件 ID</th>
+                  <th>上报参数 (JSON)</th>
+                </tr>
+              </thead>
+              <tbody id="analytics-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 5: Remote Config & Announcements -->
+      <section class="tab-pane" id="tab-config">
+        <div class="grid-2">
+          <div class="card">
+            <div class="card-head">
+              <h3>V1.0 / V2.0 远程热更与流量主配置</h3>
+              <span class="pill warn">保存即全端生效</span>
+            </div>
+
+            <div class="switch-row">
+              <div>
+                <strong>开启 V2.0 激励视频广告（ad_enabled）</strong>
+                <span>关闭时为 V1.0 纯净无广告模式；开启后客户端自动拉取下方 4 个广告位</span>
+              </div>
+              <input class="toggle" type="checkbox" id="cfg-ad-enabled" />
+            </div>
+
+            <div class="switch-row">
+              <div>
+                <strong>停服维护开关（maintenance_mode）</strong>
+                <span>开启后新玩家登录会收到停服维护提示</span>
+              </div>
+              <input class="toggle" type="checkbox" id="cfg-maintenance" />
+            </div>
+
+            <div class="form-grid">
+              <div class="field">
+                <label>每日广告上限（防刷阈值）</label>
+                <input class="input" type="number" id="cfg-daily-limit" min="1" max="50" />
+              </div>
+              <div class="field">
+                <label>客户端版本号</label>
+                <input class="input" id="cfg-app-version" />
+              </div>
+              <div class="field">
+                <label>结算倍率转盘广告位 (SL_SETTLEMENT_ROULETTE)</label>
+                <input class="input mono" id="cfg-ad-roulette" />
+              </div>
+              <div class="field">
+                <label>局内提示广告位 (SL_IN_GAME_HINT)</label>
+                <input class="input mono" id="cfg-ad-hint" />
+              </div>
+              <div class="field">
+                <label>局内悔棋广告位 (SL_IN_GAME_UNDO)</label>
+                <input class="input mono" id="cfg-ad-undo" />
+              </div>
+              <div class="field">
+                <label>加步/延时救场广告位 (SL_BOSS_SKIP_OR_REVIVE)</label>
+                <input class="input mono" id="cfg-ad-boss" />
+              </div>
+            </div>
+
+            <div class="field">
+              <label>大厅顶部滚动公告文案</label>
+              <input class="input" id="cfg-notice-banner" />
+            </div>
+
+            <button class="btn primary" id="btn-save-config" type="button">保存远程配置并立即生效</button>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <h3>游戏公告管理</h3>
+            </div>
+            <div class="field">
+              <label>公告标题</label>
+              <input class="input" id="ann-title" placeholder="例如：周末冲关双倍金币活动" />
+            </div>
+            <div class="field">
+              <label>公告内容</label>
+              <textarea class="input" id="ann-content" rows="3" placeholder="输入展示给玩家的活动或更新公告…"></textarea>
+            </div>
+            <button class="btn ok" id="btn-add-ann" type="button" style="margin-bottom:16px;">发布新公告</button>
+            <div id="ann-list"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 6: Audit Logs -->
+      <section class="tab-pane" id="tab-audit">
+        <div class="card">
+          <div class="card-head">
+            <h3>管理员操作审计日志</h3>
+            <span style="font-size:12px;color:var(--muted)">记录所有发币、封禁、热更与公告变更</span>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>时间</th>
+                  <th>管理员</th>
+                  <th>操作类型</th>
+                  <th>目标对象</th>
+                  <th>变更详情</th>
+                </tr>
+              </thead>
+              <tbody id="audit-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Player Edit / Grant Modal -->
+  <div class="modal-bg" id="player-modal">
+    <div class="modal">
+      <h3 id="pm-title">编辑玩家资产与状态</h3>
+      <input type="hidden" id="pm-id" />
+      <div class="field">
+        <label>追加发放金币（正数加币，负数扣币，填 0 不变）</label>
+        <input class="input" type="number" id="pm-coins-delta" value="500" />
+      </div>
+      <div class="form-grid" style="grid-template-columns:1fr 1fr;">
+        <div class="field">
+          <label>悔棋卡数量</label>
+          <input class="input" type="number" id="pm-undo" />
+        </div>
+        <div class="field">
+          <label>提示卡数量</label>
+          <input class="input" type="number" id="pm-hint" />
+        </div>
+      </div>
+      <div class="field">
+        <label>赠送解锁指定皮肤（可选）</label>
+        <select class="input" id="pm-unlock-skin">
+          <option value="">不赠送新皮肤</option>
+          <option value="pet">02 萌宠潮玩（卡皮巴拉）</option>
+          <option value="guochao">03 国潮福运（柿柿如意）</option>
+          <option value="dessert">04 夏日甜品（草莓冰淇淋）</option>
+        </select>
+      </div>
+      <div class="field">
+        <label>账号状态</label>
+        <select class="input" id="pm-status">
+          <option value="active">正常 (active)</option>
+          <option value="banned">封禁 (banned)</option>
+        </select>
+      </div>
+      <div class="modal-actions">
+        <button class="btn" id="pm-cancel" type="button">取消</button>
+        <button class="btn primary" id="pm-save" type="button">保存修改</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const state = {
+      token: localStorage.getItem('bf_admin_token') || '',
+      adminUser: localStorage.getItem('bf_admin_user') || 'admin',
+      apiBase: localStorage.getItem('bf_admin_api_base') || '',
+      activeTab: 'overview',
+      playersCache: [],
+    };
+
+    const $ = (id) => document.getElementById(id);
+
+    function showToast(msg) {
+      const el = $('toast');
+      el.textContent = msg;
+      el.classList.add('show');
+      clearTimeout(window.__toastTimer);
+      window.__toastTimer = setTimeout(() => el.classList.remove('show'), 2400);
+    }
+
+    function fmtTime(ts) {
+      if (!ts) return '-';
+      const d = new Date(ts);
+      const p = (n) => String(n).padStart(2, '0');
+      return `${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+    }
+
+    function esc(s) {
+      return String(s ?? '').replace(/[&<>"']/g, (m) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
+    }
+
+    async function api(path, opts = {}) {
+      const base = state.apiBase.replace(/\/+$/, '');
+      const headers = { 'Content-Type': 'application/json', ...(opts.headers || {}) };
+      if (state.token) headers['Authorization'] = `Bearer ${state.token}`;
+      const res = await fetch(`${base}${path}`, { ...opts, headers });
+      const data = await res.json().catch(() => ({ ok: false, error: `HTTP ${res.status}` }));
+      if (res.status === 401 && path !== '/api/admin/login') {
+        logout();
+        throw new Error('登录状态已失效，请重新登录');
+      }
+      if (!res.ok || data.ok === false) {
+        throw new Error(data.error || `请求失败 (${res.status})`);
+      }
+      return data;
+    }
+
+    function setLoggedIn(on) {
+      $('login-view').style.display = on ? 'none' : 'flex';
+      $('app-shell').classList.toggle('active', on);
+      if (on) {
+        $('sb-admin-name').textContent = `当前管理员：${state.adminUser}`;
+        refreshAll();
+      }
+    }
+
+    function logout() {
+      state.token = '';
+      localStorage.removeItem('bf_admin_token');
+      setLoggedIn(false);
+    }
+
+    async function doLogin() {
+      $('login-err').textContent = '';
+      state.apiBase = $('inp-api-base').value.trim();
+      localStorage.setItem('bf_admin_api_base', state.apiBase);
+      const username = $('inp-user').value.trim();
+      const password = $('inp-pass').value;
+      try {
+        const res = await api('/api/admin/login', {
+          method: 'POST',
+          body: JSON.stringify({ username, password }),
+        });
+        state.token = res.token;
+        state.adminUser = res.admin.username;
+        localStorage.setItem('bf_admin_token', state.token);
+        localStorage.setItem('bf_admin_user', state.adminUser);
+        setLoggedIn(true);
+        showToast('登录成功，已连接 SQLite 后端');
+      } catch (e) {
+        $('login-err').textContent = e.message;
+      }
+    }
+
+    const TAB_TITLES = {
+      overview: '运营数据总览',
+      players: '玩家档案与资产管理',
+      rooms: '对局流水与约战房间监控',
+      analytics: 'PRD 5.1 实时埋点分析',
+      config: '远程热更与运营公告',
+      audit: '管理员操作审计日志',
+    };
+
+    function switchTab(tab) {
+      state.activeTab = tab;
+      document.querySelectorAll('.nav-btn').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
+      document.querySelectorAll('.tab-pane').forEach((p) => p.classList.toggle('active', p.id === `tab-${tab}`));
+      $('page-title').textContent = TAB_TITLES[tab] || tab;
+      loadActiveTab();
+    }
+
+    async function loadActiveTab() {
+      try {
+        if (state.activeTab === 'overview') await loadOverview();
+        else if (state.activeTab === 'players') await loadPlayers();
+        else if (state.activeTab === 'rooms') await loadRoomsAndMatches();
+        else if (state.activeTab === 'analytics') await loadAnalytics();
+        else if (state.activeTab === 'config') await loadConfigAndAnnouncements();
+        else if (state.activeTab === 'audit') await loadAuditLogs();
+      } catch (e) {
+        showToast(e.message);
+      }
+    }
+
+    async function refreshAll() {
+      await loadOverview();
+      if (state.activeTab !== 'overview') await loadActiveTab();
+    }
+
+    async function loadOverview() {
+      const data = await api('/api/admin/overview');
+      const k = data.kpis;
+      $('nb-players').textContent = k.totalPlayers;
+      $('nb-rooms').textContent = k.activeRooms;
+
+      const pill = $('phase-pill');
+      if (data.config.maintenance_mode) {
+        pill.className = 'pill danger';
+        pill.textContent = '维护模式中';
+      } else if (data.config.ad_enabled) {
+        pill.className = 'pill warn';
+        pill.textContent = `V2.0 广告变现态 (限${data.config.daily_ad_limit}次/日)`;
+      } else {
+        pill.className = 'pill ok';
+        pill.textContent = 'V1.0 零广告增长期';
+      }
+
+      const cards = [
+        { label: '累计注册玩家', val: k.totalPlayers, sub: `24h 活跃 ${k.activeToday} 人` },
+        { label: '累计对局场次', val: k.totalMatches, sub: `综合胜率 ${k.winRatePct}%` },
+        { label: '连跳暴击事件', val: k.comboEvents, sub: 'PRD 5.1 combo_jump' },
+        { label: '广告触发次数', val: k.adEvents, sub: 'PRD 5.1 ad_show' },
+        { label: '活跃约战房间', val: k.activeRooms, sub: '等待中 / 对局中' },
+      ];
+      $('kpi-cards').innerHTML = cards
+        .map((c) => `<div class="card"><div class="kpi-label">${c.label}</div><div class="kpi-val">${c.val}</div><div class="kpi-sub">${c.sub}</div></div>`)
+        .join('');
+
+      // Inline SVG 7-day trend bar/line chart
+      const trend = data.trend || [];
+      const maxM = Math.max(5, ...trend.map((t) => t.matches));
+      const w = 520, h = 190, padL = 32, padB = 28, padT = 16;
+      const stepX = (w - padL - 20) / Math.max(1, trend.length);
+      const bars = trend
+        .map((t, i) => {
+          const x = padL + i * stepX + 8;
+          const bh = ((t.matches / maxM) * (h - padB - padT));
+          const wh = ((t.wins / maxM) * (h - padB - padT));
+          const y = h - padB - bh;
+          const wy = h - padB - wh;
+          return `
+            <rect x="${x}" y="${y}" width="26" height="${bh}" rx="6" fill="rgba(217,83,51,0.22)" />
+            <rect x="${x}" y="${wy}" width="26" height="${wh}" rx="6" fill="#D95333" />
+            <text x="${x + 13}" y="${y - 5}" text-anchor="middle" font-size="11" font-weight="700" fill="#3A2416">${t.matches}</text>
+            <text x="${x + 13}" y="${h - 8}" text-anchor="middle" font-size="11" fill="#7F634C">${t.date}</text>
+          `;
+        })
+        .join('');
+      $('trend-chart').innerHTML = `
+        <svg viewBox="0 0 ${w} ${h}" style="width:100%;height:auto;display:block;">
+          <line x1="${padL}" y1="${h - padB}" x2="${w - 10}" y2="${h - padB}" stroke="rgba(112,78,46,0.2)" />
+          ${bars}
+        </svg>
+        <div style="font-size:11px;color:var(--muted);margin-top:6px;">浅色柱：当日总对局数 · 深橘柱：玩家胜场数</div>
+      `;
+
+      // Funnel
+      $('funnel-bars').innerHTML = (data.funnel || [])
+        .map(
+          (f) => `
+          <div class="bar-row">
+            <strong>第 ${f.level} 关</strong>
+            <div class="bar-track"><div class="bar-fill" style="width:${f.pct}%"></div></div>
+            <span style="text-align:right;color:var(--muted)">${f.players}人 (${f.pct}%)</span>
+          </div>`
+        )
+        .join('');
+
+      // Mode mix
+      const modeNames = { campaign: '完整冲关 (30关)', endgame: '残局挑战 (12关)', ranked: '1v1 段位排位', ai: 'AI 自由对战', local2p: '好友同屏 2P' };
+      const totalM = Math.max(1, (data.modeMix || []).reduce((a, b) => a + b.count, 0));
+      $('mode-mix').innerHTML = (data.modeMix || [])
+        .map((m) => {
+          const pct = Math.round((m.count / totalM) * 100);
+          return `<div class="bar-row" style="grid-template-columns:130px 1fr 72px;">
+            <span>${modeNames[m.mode] || m.mode}</span>
+            <div class="bar-track"><div class="bar-fill" style="width:${pct}%;background:linear-gradient(90deg,#3DB87A,#26945C)"></div></div>
+            <span style="text-align:right;color:var(--muted)">${m.count} (${pct}%)</span>
+          </div>`;
+        })
+        .join('') || '<div style="color:var(--muted);font-size:13px;">暂无对局记录</div>';
+
+      // Events summary
+      const evMap = [
+        ['game_start', '对局开始'],
+        ['combo_jump', '连跳暴击'],
+        ['ad_show', '广告触发'],
+        ['skin_unlock', '皮肤解锁'],
+        ['game_end', '对局结算'],
+      ];
+      $('overview-events').innerHTML = evMap
+        .map(
+          ([id, label]) => `
+          <div style="display:flex;justify-content:space-between;padding:8px 4px;border-bottom:1px solid rgba(112,78,46,0.08);font-size:13px;">
+            <span><strong>${label}</strong> <code class="mono" style="color:var(--muted)">${id}</code></span>
+            <strong style="color:var(--accent)">${data.eventSummary[id] ?? 0}</strong>
+          </div>`
+        )
+        .join('');
+    }
+
+    async function loadPlayers() {
+      const q = encodeURIComponent($('player-search').value.trim());
+      const st = encodeURIComponent($('player-status-filter').value);
+      const data = await api(`/api/admin/players?q=${q}&status=${st}`);
+      state.playersCache = data.players || [];
+      $('nb-players').textContent = state.playersCache.length;
+
+      $('players-tbody').innerHTML = state.playersCache
+        .map((p) => {
+          let skins = ['fruit'];
+          try { skins = JSON.parse(p.unlocked_themes_json); } catch {}
+          return `<tr>
+            <td><strong>${esc(p.nickname)}</strong><div class="mono" style="color:var(--muted)">${esc(p.id)}</div></td>
+            <td>${esc(p.province)}</td>
+            <td>${p.highest_cleared_level}/30 关 · ${p.total_campaign_stars}★</td>
+            <td>${p.cleared_endgames}/12 局 · ${p.total_endgame_stars}★</td>
+            <td><strong>${p.coins}</strong></td>
+            <td>悔${p.undo_cards} / 提${p.hint_cards}</td>
+            <td>${skins.length}/4 套</td>
+            <td>${p.wins}胜 / ${p.losses}负</td>
+            <td><span class="pill ${p.status === 'banned' ? 'danger' : 'ok'}">${p.status === 'banned' ? '已封禁' : '正常'}</span></td>
+            <td><button class="btn sm primary" onclick="openPlayerModal('${esc(p.id)}')">发福利 / 管理</button></td>
+          </tr>`;
+        })
+        .join('') || '<tr><td colspan="10" style="text-align:center;color:var(--muted)">未找到符合条件的玩家</td></tr>';
+    }
+
+    window.openPlayerModal = (id) => {
+      const p = state.playersCache.find((x) => x.id === id);
+      if (!p) return;
+      $('pm-id').value = p.id;
+      $('pm-title').textContent = `管理玩家：${p.nickname} (${p.id})`;
+      $('pm-coins-delta').value = '500';
+      $('pm-undo').value = p.undo_cards;
+      $('pm-hint').value = p.hint_cards;
+      $('pm-unlock-skin').value = '';
+      $('pm-status').value = p.status;
+      $('player-modal').classList.add('open');
+    };
+
+    async function savePlayerModal() {
+      const id = $('pm-id').value;
+      const body = {
+        coinsDelta: Number($('pm-coins-delta').value || 0),
+        undoCards: Number($('pm-undo').value || 0),
+        hintCards: Number($('pm-hint').value || 0),
+        unlockTheme: $('pm-unlock-skin').value || undefined,
+        status: $('pm-status').value,
+      };
+      await api(`/api/admin/players/${encodeURIComponent(id)}`, {
+        method: 'PATCH',
+        body: JSON.stringify(body),
+      });
+      $('player-modal').classList.remove('open');
+      showToast('玩家资产与状态已更新并写入审计日志');
+      loadPlayers();
+    }
+
+    async function loadRoomsAndMatches() {
+      const [rData, mData] = await Promise.all([
+        api('/api/admin/rooms'),
+        api(`/api/admin/matches?mode=${encodeURIComponent($('match-mode-filter').value)}`),
+      ]);
+      const rooms = rData.rooms || [];
+      $('nb-rooms').textContent = rooms.filter((r) => r.status !== 'finished').length;
+      const ruleNames = { classic: '完整 9v9', timed90: '限时 90 秒', capture5: '先吃 5 子胜' };
+      $('rooms-tbody').innerHTML = rooms
+        .map(
+          (r) => `<tr>
+            <td class="mono"><strong>#${esc(r.room_code)}</strong></td>
+            <td>${esc(r.host_name)}</td>
+            <td>${r.guest_name ? esc(r.guest_name) : '<span style="color:var(--muted)">等待入座</span>'}</td>
+            <td>${ruleNames[r.rule_preset] || esc(r.rule_preset)}</td>
+            <td>${esc(r.theme_id)}</td>
+            <td><span class="pill ${r.status === 'playing' ? 'ok' : 'warn'}">${esc(r.status)}</span></td>
+            <td class="mono">${fmtTime(r.updated_at)}</td>
+            <td><button class="btn sm danger" onclick="closeRoom('${esc(r.room_code)}')">解散</button></td>
+          </tr>`
+        )
+        .join('') || '<tr><td colspan="8" style="text-align:center;color:var(--muted)">当前没有活跃约战房间</td></tr>';
+
+      const matches = mData.matches || [];
+      $('matches-tbody').innerHTML = matches
+        .map(
+          (m) => `<tr>
+            <td class="mono">${fmtTime(m.created_at)}</td>
+            <td><strong>${esc(m.player_nickname)}</strong></td>
+            <td>${esc(m.mode)}</td>
+            <td>${m.level_id ? `第 ${m.level_id} 关` : '-'}</td>
+            <td><span class="pill ${m.result === 'win' ? 'ok' : m.result === 'loss' ? 'danger' : 'info'}">${esc(m.result)}</span></td>
+            <td>${m.stars ? `${m.stars}★` : '-'}</td>
+            <td>${m.turns}步 / 吃${m.captures}</td>
+            <td>×${Math.max(1, m.max_combo)}</td>
+            <td>${m.duration_sec}s</td>
+            <td>+${m.coins_earned}</td>
+          </tr>`
+        )
+        .join('') || '<tr><td colspan="10" style="text-align:center;color:var(--muted)">暂无对局流水</td></tr>';
+    }
+
+    window.closeRoom = async (code) => {
+      await api(`/api/admin/rooms/${encodeURIComponent(code)}`, { method: 'DELETE' });
+      showToast(`已解散房间 #${code}`);
+      loadRoomsAndMatches();
+    };
+
+    async function loadAnalytics() {
+      const ev = encodeURIComponent($('analytics-event-filter').value);
+      const data = await api(`/api/admin/analytics?eventId=${ev}`);
+      const map = {};
+      for (const s of data.summary || []) map[s.event_id] = s.count;
+      const defs = [
+        ['game_start', '对局开始'],
+        ['ad_show', '广告触发'],
+        ['combo_jump', '连跳发生'],
+        ['skin_unlock', '皮肤解锁'],
+        ['game_end', '对局结算'],
+      ];
+      $('analytics-kpis').innerHTML = defs
+        .map(([id, name]) => `<div class="card"><div class="kpi-label">${name} (${id})</div><div class="kpi-val">${map[id] || 0}</div></div>`)
+        .join('');
+
+      $('analytics-tbody').innerHTML = (data.events || [])
+        .map(
+          (e) => `<tr>
+            <td class="mono">${fmtTime(e.created_at)}</td>
+            <td class="mono">${esc(e.player_id)}</td>
+            <td><span class="pill info mono">${esc(e.event_id)}</span></td>
+            <td class="mono" style="white-space:normal;word-break:break-all;">${esc(e.params_json)}</td>
+          </tr>`
+        )
+        .join('') || '<tr><td colspan="4" style="text-align:center;color:var(--muted)">暂无上报事件</td></tr>';
+    }
+
+    async function loadConfigAndAnnouncements() {
+      const [cRes, aRes] = await Promise.all([api('/api/admin/config'), api('/api/admin/announcements')]);
+      const cfg = cRes.config;
+      $('cfg-ad-enabled').checked = Boolean(cfg.ad_enabled);
+      $('cfg-maintenance').checked = Boolean(cfg.maintenance_mode);
+      $('cfg-daily-limit').value = cfg.daily_ad_limit ?? 15;
+      $('cfg-app-version').value = cfg.app_version || '1.0.0';
+      $('cfg-ad-roulette').value = cfg.ad_unit_ids?.SL_SETTLEMENT_ROULETTE || '';
+      $('cfg-ad-hint').value = cfg.ad_unit_ids?.SL_IN_GAME_HINT || '';
+      $('cfg-ad-undo').value = cfg.ad_unit_ids?.SL_IN_GAME_UNDO || '';
+      $('cfg-ad-boss').value = cfg.ad_unit_ids?.SL_BOSS_SKIP_OR_REVIVE || '';
+      $('cfg-notice-banner').value = cfg.notice_banner || '';
+
+      $('ann-list').innerHTML = (aRes.announcements || [])
+        .map(
+          (a) => `
+          <div style="padding:12px 14px;border-radius:14px;background:var(--surface-2);margin-bottom:10px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+              <strong>${esc(a.title)}</strong>
+              <button class="btn sm danger" onclick="deleteAnnouncement(${a.id})">删除</button>
+            </div>
+            <div style="font-size:12px;color:var(--muted);margin-top:6px;line-height:1.5;">${esc(a.content)}</div>
+            <div class="mono" style="color:var(--muted);margin-top:6px;">${fmtTime(a.created_at)}</div>
+          </div>`
+        )
+        .join('') || '<div style="color:var(--muted);font-size:13px;">暂无公告</div>';
+    }
+
+    window.deleteAnnouncement = async (id) => {
+      await api(`/api/admin/announcements/${id}`, { method: 'DELETE' });
+      showToast('公告已删除');
+      loadConfigAndAnnouncements();
+    };
+
+    async function saveConfig() {
+      const payload = {
+        ad_enabled: $('cfg-ad-enabled').checked,
+        maintenance_mode: $('cfg-maintenance').checked,
+        daily_ad_limit: Number($('cfg-daily-limit').value || 15),
+        app_version: $('cfg-app-version').value.trim() || '1.0.0',
+        notice_banner: $('cfg-notice-banner').value.trim(),
+        ad_unit_ids: {
+          SL_SETTLEMENT_ROULETTE: $('cfg-ad-roulette').value.trim(),
+          SL_IN_GAME_HINT: $('cfg-ad-hint').value.trim(),
+          SL_IN_GAME_UNDO: $('cfg-ad-undo').value.trim(),
+          SL_BOSS_SKIP_OR_REVIVE: $('cfg-ad-boss').value.trim(),
+        },
+      };
+      await api('/api/admin/config', { method: 'PUT', body: JSON.stringify(payload) });
+      showToast('远程热更配置已保存并立即生效！');
+      loadOverview();
+    }
+
+    async function addAnnouncement() {
+      const title = $('ann-title').value.trim();
+      const content = $('ann-content').value.trim();
+      if (!title || !content) {
+        showToast('请填写公告标题和内容');
+        return;
+      }
+      await api('/api/admin/announcements', {
+        method: 'POST',
+        body: JSON.stringify({ title, content }),
+      });
+      $('ann-title').value = '';
+      $('ann-content').value = '';
+      showToast('新公告已发布');
+      loadConfigAndAnnouncements();
+    }
+
+    async function loadAuditLogs() {
+      const data = await api('/api/admin/audit-logs');
+      $('audit-tbody').innerHTML = (data.logs || [])
+        .map(
+          (l) => `<tr>
+            <td class="mono">${fmtTime(l.created_at)}</td>
+            <td><strong>${esc(l.admin_user)}</strong></td>
+            <td><span class="pill info mono">${esc(l.action)}</span></td>
+            <td>${esc(l.target)}</td>
+            <td style="white-space:normal;">${esc(l.detail)}</td>
+          </tr>`
+        )
+        .join('') || '<tr><td colspan="5" style="text-align:center;color:var(--muted)">暂无操作记录</td></tr>';
+    }
+
+    // Wire events
+    $('inp-api-base').value = state.apiBase;
+    $('btn-login').addEventListener('click', doLogin);
+    $('inp-pass').addEventListener('keydown', (e) => { if (e.key === 'Enter') doLogin(); });
+    $('btn-logout').addEventListener('click', logout);
+    $('btn-refresh').addEventListener('click', refreshAll);
+    $('btn-search-players').addEventListener('click', loadPlayers);
+    $('player-status-filter').addEventListener('change', loadPlayers);
+    $('match-mode-filter').addEventListener('change', loadRoomsAndMatches);
+    $('analytics-event-filter').addEventListener('change', loadAnalytics);
+    $('btn-save-config').addEventListener('click', () => saveConfig().catch((e) => showToast(e.message)));
+    $('btn-add-ann').addEventListener('click', () => addAnnouncement().catch((e) => showToast(e.message)));
+    $('pm-cancel').addEventListener('click', () => $('player-modal').classList.remove('open'));
+    $('pm-save').addEventListener('click', () => savePlayerModal().catch((e) => showToast(e.message)));
+
+    $('btn-export-csv').addEventListener('click', async () => {
+      try {
+        const base = state.apiBase.replace(/\/+$/, '');
+        const res = await fetch(`${base}/api/admin/export/players.csv`, {
+          headers: { Authorization: `Bearer ${state.token}` },
+        });
+        const blob = await res.blob();
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = 'butterfly_chess_players.csv';
+        a.click();
+        URL.revokeObjectURL(url);
+        showToast('玩家数据 CSV 导出成功');
+      } catch {
+        showToast('导出失败');
+      }
+    });
+
+    document.querySelectorAll('.nav-btn').forEach((b) => {
+      b.addEventListener('click', () => switchTab(b.dataset.tab));
+    });
+
+    if (state.token) {
+      setLoggedIn(true);
+    }
+  </script>
+</body>
+</html>

@@ -79,6 +79,13 @@ export class RoomScene implements Scene {
         subtitle: '微信好友 · 已准备',
       };
     }
+    this.ctx.apiClient.syncRoomCreate({
+      roomCode: this.roomCode,
+      hostName: this.ctx.store.profile.nickname,
+      rulePreset: this.rulePreset,
+      starterChoice: this.starterChoice,
+      themeId: this.ctx.store.profile.selectedTheme,
+    });
   }
 
   private seatLocalPartner(): void {
@@ -171,6 +178,7 @@ export class RoomScene implements Scene {
           avatarColor: fr.avatarColor,
           subtitle: `已通 ${fr.clearedLevel} 关 · 已准备`,
         };
+        this.ctx.apiClient.syncRoomJoin(this.roomCode, { id: fr.id, nickname: fr.nickname });
         this.ctx.audio.playRoomJoin();
         this.ctx.showToast(`好友 ${fr.nickname} 已加入房间 #${this.roomCode}！`);
       }

@@ -8,6 +8,7 @@ import { handleRulesGuideTap, renderRulesGuideModal } from '../render/RulesGuide
 import { drawCard, drawProgressBar, drawTactileButton, HitRegion, pointInRect } from '../render/UIPrimitives';
 import { AdManager } from '../systems/AdManager';
 import { Analytics } from '../systems/Analytics';
+import { ApiClient } from '../systems/ApiClient';
 import { AssetLoader } from '../systems/AssetLoader';
 import { AudioManager } from '../systems/AudioManager';
 import { LeaderboardManager } from '../systems/Leaderboard';
@@ -77,6 +78,7 @@ export interface SceneContext {
   assets: AssetLoader;
   adManager: AdManager;
   leaderboard: LeaderboardManager;
+  apiClient: ApiClient;
   navigate(name: SceneName, params?: unknown): void;
   showToast(text: string): void;
   openRulesGuide(): void;
@@ -104,6 +106,7 @@ export class SceneManager {
     assets: AssetLoader;
     adManager: AdManager;
     leaderboard: LeaderboardManager;
+    apiClient: ApiClient;
   }) {
     this.ctx = {
       ...deps,

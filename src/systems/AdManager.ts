@@ -56,6 +56,12 @@ export class AdManager {
     );
   }
 
+  setDailyLimit(limit: number): void {
+    if (Number.isFinite(limit) && limit > 0) {
+      this.dailyLimit = Math.round(limit);
+    }
+  }
+
   setSimulateAdErrorOnce(flag: boolean): void {
     this.simulateErrorOnce = flag;
   }

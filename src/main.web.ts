@@ -15,6 +15,8 @@ function bootstrap(): void {
   const fpsEl = document.getElementById('dev-fps');
   const logList = document.getElementById('dev-log-list');
   const phaseBadge = document.getElementById('dev-phase-badge');
+  const cloudBadge = document.getElementById('dev-cloud-badge');
+  const adminLink = document.getElementById('dev-admin-link') as HTMLAnchorElement | null;
   const toggleAdBtn = document.getElementById('qa-toggle-ad');
   const kpiStart = document.getElementById('kpi-game_start');
   const kpiAd = document.getElementById('kpi-ad_show');
@@ -23,14 +25,16 @@ function bootstrap(): void {
   const kpiEnd = document.getElementById('kpi-game_end');
 
   const adapter = new WebAdapter(canvas);
+  let refreshPhaseUI = () => {};
   const app = new ButterflyChessApp(adapter, {
     onFpsUpdate: (fps) => {
       if (fpsEl) fpsEl.textContent = `${fps} FPS`;
     },
+    onConfigSync: () => refreshPhaseUI(),
   });
   window.__BUTTERFLY_APP__ = app;
 
-  const refreshPhaseUI = () => {
+  refreshPhaseUI = () => {
     const on = app.adManager.isAdEnabled();
     if (phaseBadge) {
       phaseBadge.textContent = on ? 'V2.0 ad_enabled=true' : 'V1.0 ad_enabled=false';
@@ -41,6 +45,28 @@ function bootstrap(): void {
       toggleAdBtn.textContent = on ? '切回 V1.0 零广告' : '热切 V2.0 广告态';
     }
   };
+
+  app.apiClient.onStatusChange(({ connected, playerId, baseUrl }) => {
+    if (cloudBadge) {
+      if (connected) {
+        cloudBadge.textContent = `云端已同步${playerId ? ` (${playerId.slice(0, 8)})` : ''}`;
+        cloudBadge.style.background = 'rgba(43, 150, 94, 0.14)';
+        cloudBadge.style.color = '#2B965E';
+      } else {
+        cloudBadge.textContent = '本地离线模式';
+        cloudBadge.style.background = 'rgba(124, 95, 71, 0.12)';
+        cloudBadge.style.color = '#7C5F47';
+      }
+    }
+    if (adminLink) {
+      if (connected) {
+        adminLink.href = `${baseUrl || ''}/admin`;
+        adminLink.style.display = 'inline-flex';
+      } else {
+        adminLink.style.display = 'none';
+      }
+    }
+  });
 
   const refreshKpis = () => {
     const s = app.analytics.getSummary();

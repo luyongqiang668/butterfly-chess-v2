@@ -1,6 +1,7 @@
 {
   "app_version": "1.0.0",
   "remote_phase": "V1_GROWTH_NO_AD",
+  "api_base_url": "",
   "ad_enabled": false,
   "daily_ad_limit": 15,
   "ad_unit_ids": {

@@ -1,0 +1,21 @@
+services:
+  butterfly-chess-server:
+    build: .
+    container_name: butterfly-chess-v2
+    restart: unless-stopped
+    ports:
+      - "3200:3200"
+    environment:
+      PORT: "3200"
+      DB_PATH: "/app/server/data/butterfly_chess.sqlite"
+      # 生产环境请务必修改以下密钥和管理员密码：
+      ADMIN_USERNAME: "${ADMIN_USERNAME:-admin}"
+      ADMIN_PASSWORD: "${ADMIN_PASSWORD:-butterfly2026}"
+      ADMIN_JWT_SECRET: "${ADMIN_JWT_SECRET:-change-me-to-a-long-random-secret}"
+      # 若需接入真实微信登录 (wx.login -> openid)，取消注释并填入小程序 AppID/Secret：
+      # WECHAT_APPID: "${WECHAT_APPID}"
+      # WECHAT_APPSECRET: "${WECHAT_APPSECRET}"
+      # 生产环境如不需要演示种子数据，可设为 1：
+      # SKIP_SEED: "1"
+    volumes:
+      - ./server/data:/app/server/data

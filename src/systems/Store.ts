@@ -95,10 +95,24 @@ function defaultProfile(): PlayerProfile {
   };
 }
 
+export interface StoreCloudHooks {
+  onSave?: (profile: PlayerProfile) => void;
+  onMatchEnd?: (payload: {
+    mode: string;
+    levelId?: number;
+    result: 'win' | 'loss' | 'draw';
+    stars?: number;
+    maxCombo: number;
+    coinsEarned: number;
+    skinId: string;
+  }) => void;
+}
+
 export class Store {
   public profile: PlayerProfile;
   private platform: PlatformAdapter;
   private analytics: Analytics;
+  private cloudHooks: StoreCloudHooks = {};
 
   constructor(platform: PlatformAdapter, analytics: Analytics) {
     this.platform = platform;
@@ -115,8 +129,13 @@ export class Store {
     }
   }
 
+  setCloudHooks(hooks: StoreCloudHooks): void {
+    this.cloudHooks = hooks;
+  }
+
   save(): void {
     this.platform.setStorage(STORAGE_KEY, JSON.stringify(this.profile));
+    this.cloudHooks.onSave?.(this.profile);
   }
 
   isThemeUnlocked(id: ThemeId): boolean {
@@ -389,6 +408,16 @@ export class Store {
     this.profile.passXp += passXpEarned;
     this.recordTaskProgress('play_1', 1);
     this.save();
+
+    this.cloudHooks.onMatchEnd?.({
+      mode: params.mode,
+      levelId: params.puzzleId ?? params.endgameId ?? 0,
+      result: params.result,
+      stars: params.puzzleStars ?? params.endgameStars ?? 0,
+      maxCombo: params.maxCombo,
+      coinsEarned,
+      skinId: theme,
+    });
 
     return { coinsEarned, ratingDelta, passXpEarned, prevHighestLevel };
   }

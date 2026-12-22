@@ -59,6 +59,7 @@ export interface GameSystemsConfig {
 export interface RemoteAppConfig {
   app_version: string;
   remote_phase: string;
+  api_base_url?: string;
   ad_enabled: boolean;
   daily_ad_limit: number;
   ad_unit_ids: Record<AdSlotId, string>;
@@ -69,6 +70,21 @@ export const APP_CONFIG: RemoteAppConfig = {
   ...(appConfigJson as RemoteAppConfig),
   ad_enabled: Boolean(appConfigJson.ad_enabled && gameSystemsJson.version_strategy.ad_enabled),
 };
+
+export function applyRemoteAppConfig(remote: Partial<RemoteAppConfig>): void {
+  if (typeof remote.app_version === 'string') APP_CONFIG.app_version = remote.app_version;
+  if (typeof remote.remote_phase === 'string') APP_CONFIG.remote_phase = remote.remote_phase;
+  if (typeof remote.ad_enabled === 'boolean') APP_CONFIG.ad_enabled = remote.ad_enabled;
+  if (typeof remote.daily_ad_limit === 'number' && remote.daily_ad_limit > 0) {
+    APP_CONFIG.daily_ad_limit = remote.daily_ad_limit;
+  }
+  if (remote.ad_unit_ids && typeof remote.ad_unit_ids === 'object') {
+    APP_CONFIG.ad_unit_ids = {
+      ...APP_CONFIG.ad_unit_ids,
+      ...remote.ad_unit_ids,
+    };
+  }
+}
 
 /**
  * Pure formula from PRD Section 3.1:
