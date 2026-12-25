@@ -69,7 +69,10 @@ SQLite 数据库文件会持久化保存在宿主机 `./server/data/butterfly_ch
 | `POST` | `/api/matches` | 上报单局战绩（模式、关卡、胜负、星级、连跳数、金币） |
 | `POST` | `/api/analytics/events` | 批量上报 PRD 5.1 埋点事件 |
 | `GET` | `/api/leaderboard?type=province\|weekly\|top` | 获取真实聚合排行榜 |
-| `POST` | `/api/rooms` & `/api/rooms/:code/join` | 创建/加入好友约战房 |
+| `POST` | `/api/rooms` & `/api/rooms/:code/join` | 创建/加入好友实时联机房（分配房主 Seat 1 / 好友 Seat 2） |
+| `POST` | `/api/rooms/:code/start` & `/move` | 同步开局与服务端权威校验落子/连跳吃子 |
+| `POST` | `/api/rooms/:code/emote` / `resign` / `rematch` | 局内实时表情同步、认输结算与双方一键再来一局 |
+| `GET` | `/api/rooms/:code/stream` | SSE 实时事件推送流（Web <20ms 即时同步，小程序自动轮询降级） |
 
 ### 运营管理后台 API（需 `Authorization: Bearer <token>`）
 | 方法 | 路径 | 说明 |

@@ -275,11 +275,7 @@ export class ApiClient {
     starterChoice: string;
     themeId: string;
   }): void {
-    if (!this.connected) return;
-    void this.requestJson('POST', '/api/rooms', {
-      ...params,
-      hostId: this.playerId || this.clientId,
-    });
+    void this.createOnlineRoom(params);
   }
 
   syncRoomJoin(roomCode: string, guest: { id: string; nickname: string }): void {
@@ -289,4 +285,245 @@ export class ApiClient {
       guestName: guest.nickname,
     });
   }
+
+  getEffectivePlayerId(): string {
+    return this.playerId || this.clientId;
+  }
+
+  async createOnlineRoom(params: {
+    roomCode: string;
+    hostName: string;
+    rulePreset: string;
+    starterChoice: string;
+    themeId: string;
+  }): Promise<{ ok: boolean; mySeat: 1 | 2; room: OnlineRoomSnapshot } | null> {
+    if (!this.connected) return null;
+    return this.requestJson<{ ok: boolean; mySeat: 1 | 2; room: OnlineRoomSnapshot }>('POST', '/api/rooms', {
+      ...params,
+      hostId: this.getEffectivePlayerId(),
+    });
+  }
+
+  async joinOnlineRoom(
+    roomCode: string,
+    nickname: string
+  ): Promise<{ ok: boolean; mySeat?: 1 | 2; room?: OnlineRoomSnapshot; error?: string } | null> {
+    if (!this.connected) return null;
+    return this.requestRawJson('POST', `/api/rooms/${encodeURIComponent(roomCode)}/join`, {
+      guestId: this.getEffectivePlayerId(),
+      guestName: nickname,
+    });
+  }
+
+  async fetchOnlineRoom(roomCode: string): Promise<OnlineRoomSnapshot | null> {
+    if (!this.connected) return null;
+    const res = await this.requestJson<{ ok?: boolean; room?: OnlineRoomSnapshot }>(
+      'GET',
+      `/api/rooms/${encodeURIComponent(roomCode)}`
+    );
+    return res?.ok && res.room ? res.room : null;
+  }
+
+  async startOnlineRoom(
+    roomCode: string
+  ): Promise<{ ok: boolean; room?: OnlineRoomSnapshot; error?: string } | null> {
+    if (!this.connected) return null;
+    return this.requestRawJson('POST', `/api/rooms/${encodeURIComponent(roomCode)}/start`, {
+      playerId: this.getEffectivePlayerId(),
+    });
+  }
+
+  async submitOnlineMove(
+    roomCode: string,
+    from: number,
+    to: number,
+    expectedSeq: number
+  ): Promise<{ ok: boolean; room?: OnlineRoomSnapshot; error?: string } | null> {
+    if (!this.connected) return null;
+    return this.requestRawJson('POST', `/api/rooms/${encodeURIComponent(roomCode)}/move`, {
+      playerId: this.getEffectivePlayerId(),
+      from,
+      to,
+      expectedSeq,
+    });
+  }
+
+  async sendOnlineEmote(roomCode: string, text: string): Promise<void> {
+    if (!this.connected) return;
+    await this.requestJson('POST', `/api/rooms/${encodeURIComponent(roomCode)}/emote`, {
+      playerId: this.getEffectivePlayerId(),
+      text,
+    });
+  }
+
+  async resignOnlineRoom(roomCode: string): Promise<OnlineRoomSnapshot | null> {
+    if (!this.connected) return null;
+    const res = await this.requestJson<{ ok?: boolean; room?: OnlineRoomSnapshot }>(
+      'POST',
+      `/api/rooms/${encodeURIComponent(roomCode)}/resign`,
+      { playerId: this.getEffectivePlayerId() }
+    );
+    return res?.ok && res.room ? res.room : null;
+  }
+
+  async rematchOnlineRoom(roomCode: string): Promise<OnlineRoomSnapshot | null> {
+    if (!this.connected) return null;
+    const res = await this.requestJson<{ ok?: boolean; room?: OnlineRoomSnapshot }>(
+      'POST',
+      `/api/rooms/${encodeURIComponent(roomCode)}/rematch`,
+      { playerId: this.getEffectivePlayerId() }
+    );
+    return res?.ok && res.room ? res.room : null;
+  }
+
+  private async requestRawJson<T>(
+    method: 'GET' | 'POST' | 'PUT' | 'DELETE',
+    endpoint: string,
+    body?: unknown
+  ): Promise<T | null> {
+    if (this.baseUrl === null) return null;
+    const url = `${this.baseUrl}${endpoint}`;
+    if (this.platform.name === 'wechat' && typeof wx !== 'undefined' && wx?.request) {
+      return new Promise<T | null>((resolve) => {
+        wx.request!({
+          url,
+          method,
+          data: body,
+          header: { 'Content-Type': 'application/json' },
+          timeout: 4500,
+          success: (res) => {
+            if (res.data && typeof res.data === 'object') resolve(res.data as T);
+            else resolve(null);
+          },
+          fail: () => resolve(null),
+        });
+      });
+    }
+    if (typeof fetch !== 'function') return null;
+    try {
+      const res = await fetch(url, {
+        method,
+        headers: body !== undefined ? { 'Content-Type': 'application/json' } : undefined,
+        body: body !== undefined ? JSON.stringify(body) : undefined,
+      });
+      return (await res.json()) as T;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Real-time room subscription:
+   * - Uses native SSE (`EventSource`) on Web for instant <20ms move/join/emote push.
+   * - Runs adaptive polling fallback (850ms on WeChat Mini Game or when SSE unavailable,
+   *   4000ms drift-check while SSE is active) so both Web and WeChat stay rock-solid.
+   */
+  subscribeOnlineRoom(
+    roomCode: string,
+    onUpdate: (snapshot: OnlineRoomSnapshot) => void,
+    onClosed?: () => void
+  ): () => void {
+    if (!this.connected || this.baseUrl === null) return () => {};
+
+    let stopped = false;
+    let sseOpen = false;
+    let es: EventSource | null = null;
+
+    if (this.platform.name === 'web' && typeof EventSource !== 'undefined') {
+      try {
+        es = new EventSource(`${this.baseUrl}/api/rooms/${encodeURIComponent(roomCode)}/stream`);
+        es.onopen = () => {
+          sseOpen = true;
+        };
+        es.onerror = () => {
+          sseOpen = false;
+        };
+        es.addEventListener('room_state', (ev) => {
+          if (stopped) return;
+          try {
+            const snap = JSON.parse((ev as MessageEvent).data) as OnlineRoomSnapshot;
+            onUpdate(snap);
+          } catch {
+            // ignore malformed event
+          }
+        });
+        es.addEventListener('room_closed', () => {
+          if (!stopped) onClosed?.();
+        });
+      } catch {
+        sseOpen = false;
+      }
+    }
+
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const poll = async () => {
+      if (stopped) return;
+      const snap = await this.fetchOnlineRoom(roomCode);
+      if (stopped) return;
+      if (snap) {
+        onUpdate(snap);
+      }
+      timer = setTimeout(poll, sseOpen ? 4000 : 850);
+    };
+    timer = setTimeout(poll, sseOpen ? 3500 : 800);
+
+    return () => {
+      stopped = true;
+      if (timer) clearTimeout(timer);
+      if (es) {
+        try {
+          es.close();
+        } catch {
+          // ignore
+        }
+      }
+    };
+  }
+}
+
+export interface OnlineRoomMoveRecord {
+  seq: number;
+  player: 1 | 2;
+  from: number;
+  to: number;
+  captured: number | null;
+  comboContinued: boolean;
+  comboCount: number;
+  ts: number;
+}
+
+export interface OnlineRoomEmote {
+  seq: number;
+  player: 1 | 2;
+  text: string;
+  ts: number;
+}
+
+export interface OnlineRoomSnapshot {
+  room_code: string;
+  host_id: string;
+  host_name: string;
+  guest_id: string | null;
+  guest_name: string | null;
+  rule_preset: 'classic' | 'timed90' | 'capture5' | string;
+  starter_choice: 'host' | 'guest' | 'random' | string;
+  theme_id: string;
+  status: 'waiting' | 'ready' | 'playing' | 'finished';
+  board: (0 | 1 | 2)[];
+  current_player: 1 | 2;
+  combo_piece: number | null;
+  combo_count: number;
+  turn_count: number;
+  moves_since_capture: number;
+  p1_captured: number;
+  p2_captured: number;
+  game_status: string;
+  winner: number | null;
+  win_reason: string;
+  move_seq: number;
+  last_move: OnlineRoomMoveRecord | null;
+  emote: OnlineRoomEmote | null;
+  match_started_at: number;
+  time_limit_sec: number;
+  server_now: number;
 }

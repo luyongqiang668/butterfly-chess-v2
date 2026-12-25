@@ -277,4 +277,163 @@ describe('Butterfly Chess v2 Backend & Admin APIs', () => {
     const html = await adminHtmlRes.text();
     assert.ok(html.includes('蝴蝶棋 2.0'));
   });
+
+  it('supports real-time 2-player online PvP room sync, SSE push, authoritative move/capture validation, emotes, resign and rematch', async () => {
+    const code = '5588';
+    const hostId = 'p_pvp_host';
+    const guestId = 'p_pvp_guest';
+
+    // 1. Host creates room
+    const createRes = await fetch(`${baseUrl}/api/rooms`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        roomCode: code,
+        hostId,
+        hostName: '房主小陈',
+        rulePreset: 'classic',
+        starterChoice: 'host',
+        themeId: 'fruit',
+      }),
+    });
+    assert.equal(createRes.status, 201);
+    const created = (await createRes.json()) as { ok: boolean; mySeat: number; room: { status: string } };
+    assert.equal(created.mySeat, 1);
+    assert.equal(created.room.status, 'waiting');
+
+    // 2. Host subscribes to SSE stream
+    const sseAbort = new AbortController();
+    const sseRes = await fetch(`${baseUrl}/api/rooms/${code}/stream`, { signal: sseAbort.signal });
+    assert.equal(sseRes.status, 200);
+    assert.ok(sseRes.headers.get('content-type')?.includes('text/event-stream'));
+    const reader = sseRes.body!.getReader();
+    const decoder = new TextDecoder();
+    let sseBuffer = '';
+    const readUntilContains = async (needle: string): Promise<string> => {
+      const deadline = Date.now() + 2500;
+      while (!sseBuffer.includes(needle) && Date.now() < deadline) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        sseBuffer += decoder.decode(value, { stream: true });
+      }
+      return sseBuffer;
+    };
+
+    // Initial SSE snapshot arrives immediately
+    await readUntilContains('"status":"waiting"');
+    assert.ok(sseBuffer.includes('"room_code":"5588"'));
+
+    // 3. Guest joins via invite code & SSE pushes live ready state
+    const joinRes = await fetch(`${baseUrl}/api/rooms/${code}/join`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ guestId, guestName: '好友阿明' }),
+    });
+    assert.equal(joinRes.status, 200);
+    const joined = (await joinRes.json()) as { ok: boolean; mySeat: number; room: { status: string } };
+    assert.equal(joined.mySeat, 2);
+    assert.equal(joined.room.status, 'ready');
+    await readUntilContains('"guest_name":"好友阿明"');
+    assert.ok(sseBuffer.includes('"guest_name":"好友阿明"'));
+
+    // 4. Third player rejected when room is full
+    const thirdRes = await fetch(`${baseUrl}/api/rooms/${code}/join`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ guestId: 'p_third', guestName: '路人甲' }),
+    });
+    assert.equal(thirdRes.status, 409);
+
+    // 5. Host starts match
+    const startRes = await fetch(`${baseUrl}/api/rooms/${code}/start`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ playerId: hostId }),
+    });
+    assert.equal(startRes.status, 200);
+    const started = (await startRes.json()) as { ok: boolean; room: { status: string; current_player: number; board: number[] } };
+    assert.equal(started.room.status, 'playing');
+    assert.equal(started.room.current_player, 1);
+    assert.equal(started.room.board.length, 19);
+    assert.equal(started.room.board[9], 0);
+
+    // 6. Out-of-turn move by guest rejected with 409
+    const wrongTurn = await fetch(`${baseUrl}/api/rooms/${code}/move`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ playerId: guestId, from: 7, to: 9 }),
+    });
+    assert.equal(wrongTurn.status, 409);
+
+    // 7. Host makes legal opening move: 11 -> 9 (center hub)
+    const m1Res = await fetch(`${baseUrl}/api/rooms/${code}/move`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ playerId: hostId, from: 11, to: 9 }),
+    });
+    assert.equal(m1Res.status, 200);
+    const m1 = (await m1Res.json()) as {
+      ok: boolean;
+      room: { current_player: number; board: number[]; last_move: { from: number; to: number; player: number } };
+    };
+    assert.equal(m1.room.board[11], 0);
+    assert.equal(m1.room.board[9], 1);
+    assert.equal(m1.room.current_player, 2);
+    assert.equal(m1.room.last_move.from, 11);
+    assert.equal(m1.room.last_move.to, 9);
+
+    // 8. Guest jumps 7 -> 11 capturing host's piece at 9!
+    const m2Res = await fetch(`${baseUrl}/api/rooms/${code}/move`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ playerId: guestId, from: 7, to: 11 }),
+    });
+    assert.equal(m2Res.status, 200);
+    const m2 = (await m2Res.json()) as {
+      ok: boolean;
+      room: { board: number[]; p2_captured: number; last_move: { captured: number | null; player: number } };
+    };
+    assert.equal(m2.room.board[7], 0);
+    assert.equal(m2.room.board[9], 0);
+    assert.equal(m2.room.board[11], 2);
+    assert.equal(m2.room.p2_captured, 1);
+    assert.equal(m2.room.last_move.captured, 9);
+    await readUntilContains('"captured":9');
+    assert.ok(sseBuffer.includes('"captured":9'));
+
+    // 9. Guest sends live emote -> pushed over SSE
+    const emRes = await fetch(`${baseUrl}/api/rooms/${code}/emote`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ playerId: guestId, text: '厉害了！' }),
+    });
+    assert.equal(emRes.status, 200);
+    await readUntilContains('厉害了！');
+    assert.ok(sseBuffer.includes('厉害了！'));
+
+    // 10. Host resigns -> Guest wins & match recorded
+    const resRes = await fetch(`${baseUrl}/api/rooms/${code}/resign`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ playerId: hostId }),
+    });
+    assert.equal(resRes.status, 200);
+    const resigned = (await resRes.json()) as { ok: boolean; room: { status: string; winner: number } };
+    assert.equal(resigned.room.status, 'finished');
+    assert.equal(resigned.room.winner, 2);
+
+    // 11. Guest initiates rematch -> resets board cleanly to playing
+    const remRes = await fetch(`${baseUrl}/api/rooms/${code}/rematch`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ playerId: guestId }),
+    });
+    assert.equal(remRes.status, 200);
+    const rematched = (await remRes.json()) as { ok: boolean; room: { status: string; board: number[]; p2_captured: number } };
+    assert.equal(rematched.room.status, 'playing');
+    assert.equal(rematched.room.p2_captured, 0);
+    assert.equal(rematched.room.board[9], 0);
+
+    sseAbort.abort();
+  });
 });

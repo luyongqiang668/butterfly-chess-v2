@@ -568,6 +568,7 @@
               <option value="">全部玩法模式</option>
               <option value="campaign">完整冲关 (campaign)</option>
               <option value="endgame">残局挑战 (endgame)</option>
+              <option value="online_pvp">好友实时联机 (online_pvp)</option>
               <option value="ranked">1v1 排位 (ranked)</option>
               <option value="ai">AI 自由对战 (ai)</option>
               <option value="local2p">同屏 2P (local2p)</option>
@@ -960,7 +961,7 @@
         .join('');
 
       // Mode mix
-      const modeNames = { campaign: '完整冲关 (30关)', endgame: '残局挑战 (12关)', ranked: '1v1 段位排位', ai: 'AI 自由对战', local2p: '好友同屏 2P' };
+      const modeNames = { campaign: '完整冲关 (30关)', endgame: '残局挑战 (12关)', online_pvp: '好友实时联机', ranked: '1v1 段位排位', ai: 'AI 自由对战', local2p: '好友同屏 2P' };
       const totalM = Math.max(1, (data.modeMix || []).reduce((a, b) => a + b.count, 0));
       $('mode-mix').innerHTML = (data.modeMix || [])
         .map((m) => {

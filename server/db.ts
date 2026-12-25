@@ -46,6 +46,36 @@ export interface PlayerRow {
   updated_at: number;
 }
 
+export interface RoomRow {
+  room_code: string;
+  host_id: string;
+  host_name: string;
+  guest_id: string | null;
+  guest_name: string | null;
+  rule_preset: string;
+  starter_choice: string;
+  theme_id: string;
+  status: 'waiting' | 'ready' | 'playing' | 'finished';
+  board_json: string;
+  current_player: number;
+  combo_piece: number | null;
+  combo_count: number;
+  turn_count: number;
+  moves_since_capture: number;
+  p1_captured: number;
+  p2_captured: number;
+  game_status: string;
+  winner: number | null;
+  win_reason: string;
+  move_seq: number;
+  last_move_json: string | null;
+  emote_json: string | null;
+  match_started_at: number;
+  time_limit_sec: number;
+  created_at: number;
+  updated_at: number;
+}
+
 export const DEFAULT_REMOTE_CONFIG: RemoteAppConfigRecord = {
   app_version: '1.0.0',
   remote_phase: 'V1_GROWTH_NO_AD',
@@ -158,6 +188,22 @@ export class GameDatabase {
         starter_choice TEXT NOT NULL DEFAULT 'host',
         theme_id TEXT NOT NULL DEFAULT 'fruit',
         status TEXT NOT NULL DEFAULT 'waiting',
+        board_json TEXT NOT NULL DEFAULT '[]',
+        current_player INTEGER NOT NULL DEFAULT 1,
+        combo_piece INTEGER,
+        combo_count INTEGER NOT NULL DEFAULT 0,
+        turn_count INTEGER NOT NULL DEFAULT 0,
+        moves_since_capture INTEGER NOT NULL DEFAULT 0,
+        p1_captured INTEGER NOT NULL DEFAULT 0,
+        p2_captured INTEGER NOT NULL DEFAULT 0,
+        game_status TEXT NOT NULL DEFAULT 'playing',
+        winner INTEGER,
+        win_reason TEXT NOT NULL DEFAULT '',
+        move_seq INTEGER NOT NULL DEFAULT 0,
+        last_move_json TEXT,
+        emote_json TEXT,
+        match_started_at INTEGER NOT NULL DEFAULT 0,
+        time_limit_sec INTEGER NOT NULL DEFAULT 0,
         created_at INTEGER NOT NULL,
         updated_at INTEGER NOT NULL
       );
@@ -192,6 +238,34 @@ export class GameDatabase {
         created_at INTEGER NOT NULL
       );
     `);
+
+    // Safe migration for pre-existing SQLite databases created before online PvP columns
+    const existingCols = new Set(
+      (this.db.prepare('PRAGMA table_info(rooms)').all() as { name: string }[]).map((c) => c.name)
+    );
+    const migrations: [string, string][] = [
+      ['board_json', "TEXT NOT NULL DEFAULT '[]'"],
+      ['current_player', 'INTEGER NOT NULL DEFAULT 1'],
+      ['combo_piece', 'INTEGER'],
+      ['combo_count', 'INTEGER NOT NULL DEFAULT 0'],
+      ['turn_count', 'INTEGER NOT NULL DEFAULT 0'],
+      ['moves_since_capture', 'INTEGER NOT NULL DEFAULT 0'],
+      ['p1_captured', 'INTEGER NOT NULL DEFAULT 0'],
+      ['p2_captured', 'INTEGER NOT NULL DEFAULT 0'],
+      ['game_status', "TEXT NOT NULL DEFAULT 'playing'"],
+      ['winner', 'INTEGER'],
+      ['win_reason', "TEXT NOT NULL DEFAULT ''"],
+      ['move_seq', 'INTEGER NOT NULL DEFAULT 0'],
+      ['last_move_json', 'TEXT'],
+      ['emote_json', 'TEXT'],
+      ['match_started_at', 'INTEGER NOT NULL DEFAULT 0'],
+      ['time_limit_sec', 'INTEGER NOT NULL DEFAULT 0'],
+    ];
+    for (const [col, def] of migrations) {
+      if (!existingCols.has(col)) {
+        this.db.exec(`ALTER TABLE rooms ADD COLUMN ${col} ${def}`);
+      }
+    }
   }
 
   private seedDefaults(): void {

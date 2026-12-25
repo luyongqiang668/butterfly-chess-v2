@@ -8,6 +8,7 @@ import {
   pointInRect,
   roundRectPath,
 } from '../render/UIPrimitives';
+import { OnlineRoomSnapshot } from '../systems/ApiClient';
 import {
   GameLaunchConfig,
   RoomMatchConfig,
@@ -23,6 +24,7 @@ interface RoomGuest {
   avatarColor: string;
   subtitle: string;
   isLocal2P?: boolean;
+  isRealOnline?: boolean;
 }
 
 interface QuickFriendItem {
@@ -40,9 +42,9 @@ function generateRoomCode(): string {
 
 /**
  * 「邀请好友组局 / 好友约战房间」界面：
- * - 支持「微信好友约战」与「好友同屏面对面 (2P)」双模式
- * - 精致双人 VS 席位卡（带虚线空位脉冲动效、好友入座动画与棋子阵营预览）
- * - 快捷邀请微信好友列表 + 微信转发约战卡片 + 房间号一键复制
+ * - 支持「微信好友实时联机（SSE/轮询同步落子）」与「好友同屏面对面 (2P)」双模式
+ * - 精致双人 VS 席位卡（带虚线空位脉冲动效、好友实时入座通知与棋子阵营预览）
+ * - 快捷邀请好友 / AI 陪练 + 微信转发带房号直达卡片 + 房间号一键复制
  * - 自定义房间局规（完整 9v9 / 90秒限时竞速 / 先吃 5 子速战）、先手设置与同步主题棋盘
  */
 export class RoomScene implements Scene {
@@ -57,6 +59,13 @@ export class RoomScene implements Scene {
   private pendingInvite: { friend: QuickFriendItem; remainingSec: number } | null = null;
   private friendPage = 0;
 
+  // Real-time online multiplayer room sync state
+  private mySeat: 1 | 2 = 1;
+  private isOnlineRoomActive = false;
+  private onlineSnapshot: OnlineRoomSnapshot | null = null;
+  private unsubOnlineRoom: (() => void) | null = null;
+  private transitioningToGame = false;
+
   constructor(ctx: SceneContext) {
     this.ctx = ctx;
   }
@@ -66,17 +75,131 @@ export class RoomScene implements Scene {
     return `room=${encodeURIComponent(this.roomCode)}&host=${host}&rule=${this.rulePreset}&starter=${this.starterChoice}&theme=${this.ctx.store.profile.selectedTheme}`;
   }
 
+  private stopOnlineSubscription(): void {
+    if (this.unsubOnlineRoom) {
+      this.unsubOnlineRoom();
+      this.unsubOnlineRoom = null;
+    }
+  }
+
+  private startOnlineSubscription(code: string): void {
+    this.stopOnlineSubscription();
+    if (!this.ctx.apiClient.isConnected()) return;
+    this.unsubOnlineRoom = this.ctx.apiClient.subscribeOnlineRoom(
+      code,
+      (snap) => this.applyOnlineSnapshot(snap),
+      () => {
+        this.isOnlineRoomActive = false;
+        this.onlineSnapshot = null;
+        this.guest = null;
+        this.ctx.showToast(`房间 #${code} 已被关闭`);
+      }
+    );
+  }
+
+  private applyOnlineSnapshot(snap: OnlineRoomSnapshot): void {
+    const prevGuestId = this.onlineSnapshot?.guest_id ?? null;
+    this.onlineSnapshot = snap;
+    this.isOnlineRoomActive = true;
+    this.roomCode = snap.room_code;
+
+    if (snap.rule_preset === 'classic' || snap.rule_preset === 'timed90' || snap.rule_preset === 'capture5') {
+      this.rulePreset = snap.rule_preset;
+    }
+    if (snap.starter_choice === 'host' || snap.starter_choice === 'guest' || snap.starter_choice === 'random') {
+      this.starterChoice = snap.starter_choice;
+    }
+
+    const myId = this.ctx.apiClient.getEffectivePlayerId();
+    if (snap.host_id === myId) {
+      this.mySeat = 1;
+      if (snap.guest_id && snap.guest_name) {
+        const newlyJoined = prevGuestId !== snap.guest_id;
+        this.guest = {
+          id: snap.guest_id,
+          nickname: snap.guest_name,
+          avatarChar: snap.guest_name.slice(0, 1) || '友',
+          avatarColor: '#07C160',
+          subtitle: '真人在线 · 实时同步落子',
+          isRealOnline: true,
+        };
+        if (newlyJoined) {
+          this.ctx.audio.playRoomJoin();
+          this.ctx.showToast(`好友 ${snap.guest_name} 已在线入座房间 #${snap.room_code}！`);
+        }
+      } else {
+        if (this.guest?.isRealOnline) this.guest = null;
+      }
+    } else {
+      this.mySeat = 2;
+      this.guest = {
+        id: snap.host_id,
+        nickname: snap.host_name,
+        avatarChar: snap.host_name.slice(0, 1) || '主',
+        avatarColor: '#E25B3B',
+        subtitle: `房主在线 · 房#${snap.room_code}`,
+        isRealOnline: true,
+      };
+    }
+
+    // Both Host and Guest automatically enter GameScene together as soon as status === 'playing'!
+    if (snap.status === 'playing' && !this.transitioningToGame) {
+      this.enterOnlineMatch(snap);
+    }
+  }
+
+  private enterOnlineMatch(snap: OnlineRoomSnapshot): void {
+    this.transitioningToGame = true;
+    this.stopOnlineSubscription();
+    const oppName = this.mySeat === 1 ? snap.guest_name || '微信好友' : snap.host_name || '房主';
+    const roomConfig: RoomMatchConfig = {
+      roomCode: snap.room_code,
+      opponentName: this.mySeat === 1 ? `好友 · ${oppName}` : `房主 · ${oppName}`,
+      isLocal2P: false,
+      isOnlinePvP: true,
+      mySeat: this.mySeat,
+      hostName: snap.host_name,
+      guestName: snap.guest_name || '微信好友',
+      rulePreset:
+        snap.rule_preset === 'timed90' || snap.rule_preset === 'capture5' ? snap.rule_preset : 'classic',
+      startingPlayer: snap.current_player === 2 ? 2 : 1,
+    };
+    const cfg: GameLaunchConfig = {
+      mode: 'online_pvp',
+      roomConfig,
+    };
+    this.ctx.audio.playUnlock();
+    this.ctx.navigate('game', cfg);
+  }
+
   private syncCurrentRoomToCloud(): void {
-    this.ctx.apiClient.syncRoomCreate({
-      roomCode: this.roomCode,
-      hostName: this.ctx.store.profile.nickname,
-      rulePreset: this.rulePreset,
-      starterChoice: this.starterChoice,
-      themeId: this.ctx.store.profile.selectedTheme,
-    });
+    if (!this.ctx.apiClient.isConnected() || this.roomMode !== 'wechat') return;
+    if (this.mySeat !== 1) return;
+    void this.ctx.apiClient
+      .createOnlineRoom({
+        roomCode: this.roomCode,
+        hostName: this.ctx.store.profile.nickname,
+        rulePreset: this.rulePreset,
+        starterChoice: this.starterChoice,
+        themeId: this.ctx.store.profile.selectedTheme,
+      })
+      .then((res) => {
+        if (res?.ok && res.room) {
+          this.mySeat = res.mySeat;
+          this.isOnlineRoomActive = true;
+          this.onlineSnapshot = res.room;
+          this.startOnlineSubscription(res.room.room_code);
+        }
+      });
+  }
+
+  onExit(): void {
+    this.stopOnlineSubscription();
   }
 
   onEnter(params?: unknown): void {
+    this.transitioningToGame = false;
+    this.stopOnlineSubscription();
     this.ctx.leaderboard.refreshFriends();
     const p = params as
       | {
@@ -104,22 +227,52 @@ export class RoomScene implements Scene {
     if (p?.joinRoomCode) {
       this.roomMode = 'wechat';
       this.roomCode = p.joinRoomCode.slice(0, 8);
-      const hostName = (p.hostName || '微信好友').slice(0, 14);
+      const fallbackHostName = (p.hostName || '微信好友').slice(0, 14);
+      this.mySeat = 2;
+
+      const tryOnlineJoin = () => {
+        if (!this.ctx.apiClient.isConnected()) return false;
+        void this.ctx.apiClient
+          .joinOnlineRoom(this.roomCode, this.ctx.store.profile.nickname)
+          .then((res) => {
+            if (res?.ok && res.room) {
+              this.mySeat = res.mySeat || 2;
+              this.applyOnlineSnapshot(res.room);
+              this.startOnlineSubscription(this.roomCode);
+              this.ctx.audio.playRoomJoin();
+              this.ctx.showToast(`已实时连入 ${res.room.host_name} 的联机房 #${this.roomCode}！`);
+            } else if (res?.error) {
+              this.ctx.showToast(res.error);
+            }
+          });
+        return true;
+      };
+
+      // Set immediate UI state so offline static preview / slow network still feels instant
       this.guest = {
         id: `invite_host_${this.roomCode}`,
-        nickname: hostName,
-        avatarChar: hostName.slice(0, 1) || '友',
+        nickname: fallbackHostName,
+        avatarChar: fallbackHostName.slice(0, 1) || '友',
         avatarColor: '#07C160',
-        subtitle: `房主邀请 · 房#${this.roomCode}`,
+        subtitle: this.ctx.apiClient.isConnected() ? `正在连入联机房 #${this.roomCode}…` : `房主邀请 · 房#${this.roomCode}`,
       };
-      this.ctx.apiClient.syncRoomJoin(this.roomCode, {
-        id: this.ctx.apiClient.getPlayerId() || `guest_${Date.now()}`,
-        nickname: this.ctx.store.profile.nickname,
-      });
-      this.ctx.audio.playRoomJoin();
-      this.ctx.showToast(`已通过微信邀请加入 ${hostName} 的房间 #${this.roomCode}！`);
+
+      if (!tryOnlineJoin()) {
+        // If ApiClient finishes connecting slightly after cold launch, auto-join once connected!
+        this.ctx.apiClient.onStatusChange(({ connected }) => {
+          if (connected && !this.isOnlineRoomActive && this.roomCode === p.joinRoomCode?.slice(0, 8)) {
+            tryOnlineJoin();
+          }
+        });
+        this.ctx.audio.playRoomJoin();
+        this.ctx.showToast(`已通过微信邀请加入 ${fallbackHostName} 的房间 #${this.roomCode}！`);
+      }
       return;
     }
+
+    this.mySeat = 1;
+    this.isOnlineRoomActive = false;
+    this.onlineSnapshot = null;
 
     if (this.roomMode === 'local2p') {
       this.seatLocalPartner();
@@ -131,6 +284,8 @@ export class RoomScene implements Scene {
         avatarColor: '#3BA96B',
         subtitle: '微信好友 · 已准备',
       };
+    } else {
+      this.guest = null;
     }
     this.syncCurrentRoomToCloud();
   }
@@ -169,25 +324,37 @@ export class RoomScene implements Scene {
         this.buildInviteQuery()
       )
       .then(() => {
-        this.ctx.showToast(`已向 ${fr.nickname} 发送微信约战卡片（房#${this.roomCode}）`);
+        this.ctx.showToast(`已向 ${fr.nickname} 发送约战卡片（房#${this.roomCode}）`);
       });
   }
 
   private triggerDirectWeChatInvite(): void {
     this.ctx.audio.playTap();
     this.roomMode = 'wechat';
-    const title = `房间 #${this.roomCode}｜来《蝴蝶棋 2.0》和我一起组局对战！`;
+    const title = `房间 #${this.roomCode}｜来《蝴蝶棋 2.0》和我在线实时对弈！`;
     const query = this.buildInviteQuery();
     this.syncCurrentRoomToCloud();
 
     if (this.ctx.platform.name === 'wechat') {
       this.ctx.platform.shareInvite(title, query).then(() => {
-        this.ctx.showToast(`已拉起微信好友邀请卡（房#${this.roomCode}）`);
+        this.ctx.showToast(
+          this.ctx.apiClient.isConnected()
+            ? `已拉起微信邀请卡，好友点开即可实时在线对弈（房#${this.roomCode}）`
+            : `已拉起微信好友邀请卡（房#${this.roomCode}）`
+        );
       });
       return;
     }
 
-    // On Web H5 preview: copy real shareable invite URL AND allow quick friend join preview
+    // When online backend is connected, copy real invite URL & wait for real friend over SSE/polling!
+    if (this.ctx.apiClient.isConnected()) {
+      this.ctx.platform.shareInvite(title, query).then(() => {
+        this.ctx.showToast(`已复制联机房 #${this.roomCode} 邀请链接，好友打开即可实时同步落子！`);
+      });
+      return;
+    }
+
+    // Offline static preview fallback: copy URL + allow quick AI friend preview seating
     this.ctx.platform.shareInvite(title, query).then(() => {
       const friends = this.getQuickFriends();
       if (friends.length > 0 && !this.guest) {
@@ -218,16 +385,34 @@ export class RoomScene implements Scene {
     ) {
       urlSuffix = `\n点击直接进房：${window.location.origin}${window.location.pathname}?${this.buildInviteQuery()}`;
     }
-    const text = `【蝴蝶棋 2.0 好友约战】房间号 #${this.roomCode}（${ruleLabel}），快来一起下棋！${urlSuffix}`;
+    const text = `【蝴蝶棋 2.0 在线约战】房间号 #${this.roomCode}（${ruleLabel}），点开即刻实时联机对弈！${urlSuffix}`;
     this.ctx.audio.playTap();
     this.ctx.platform.copyToClipboard(text).then((ok) => {
       this.ctx.showToast(
-        ok ? `已复制房间口令 #${this.roomCode}，可直接粘贴发微信好友` : `房间号 #${this.roomCode}（请手动复制分享）`
+        ok ? `已复制联机邀请口令 #${this.roomCode}，可直接发给微信好友` : `房间号 #${this.roomCode}（请手动复制分享）`
       );
     });
   }
 
   private launchMatch(): void {
+    // True real-time online multiplayer launch when both players are seated on the backend!
+    if (
+      this.roomMode === 'wechat' &&
+      this.isOnlineRoomActive &&
+      this.guest?.isRealOnline &&
+      this.ctx.apiClient.isConnected()
+    ) {
+      this.ctx.audio.playTap();
+      void this.ctx.apiClient.startOnlineRoom(this.roomCode).then((res) => {
+        if (res?.ok && res.room) {
+          this.enterOnlineMatch(res.room);
+        } else {
+          this.ctx.showToast(res?.error || '启动联机对局失败，请稍后重试');
+        }
+      });
+      return;
+    }
+
     const starter: 1 | 2 =
       this.starterChoice === 'host' ? 1 : this.starterChoice === 'guest' ? 2 : Math.random() < 0.5 ? 1 : 2;
     const isLocal = this.roomMode === 'local2p';
@@ -241,6 +426,7 @@ export class RoomScene implements Scene {
       roomCode: this.roomCode,
       opponentName: oppName,
       isLocal2P: isLocal,
+      isOnlinePvP: false,
       rulePreset: this.rulePreset,
       startingPlayer: starter,
     };

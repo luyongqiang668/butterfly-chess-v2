@@ -26,7 +26,7 @@ export type SceneName =
   | 'analytics'
   | 'leaderboard';
 
-export type GameMode = 'campaign' | 'endgame' | 'ranked' | 'ai' | 'local2p';
+export type GameMode = 'campaign' | 'endgame' | 'ranked' | 'ai' | 'local2p' | 'online_pvp';
 
 export type RoomRulePreset = 'classic' | 'timed90' | 'capture5';
 
@@ -34,6 +34,10 @@ export interface RoomMatchConfig {
   roomCode: string;
   opponentName: string;
   isLocal2P: boolean;
+  isOnlinePvP?: boolean;
+  mySeat?: 1 | 2;
+  hostName?: string;
+  guestName?: string;
   rulePreset: RoomRulePreset;
   startingPlayer: 1 | 2;
 }

@@ -3,7 +3,9 @@ import fs from 'node:fs';
 import http, { IncomingMessage, ServerResponse } from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { GameDatabase, PlayerRow, RemoteAppConfigRecord, verifyPassword } from './db';
+import { applyMove, createInitialState, GameState, GameStatus, getLegalMovesForPiece, getWinner } from '../src/core/rules';
+import { Cell, Player } from '../src/core/topology';
+import { GameDatabase, PlayerRow, RemoteAppConfigRecord, RoomRow, verifyPassword } from './db';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 function resolveProjectRoot(): string {
@@ -141,6 +143,127 @@ export function createButterflyServer(opts?: {
   const adminDir = opts?.adminDir ?? path.join(PROJECT_ROOT, 'admin');
   const db = new GameDatabase(dbPath);
   const startTime = Date.now();
+
+  // Real-time SSE room subscribers for <20ms online move/join/emote push
+  const roomStreams = new Map<string, Set<ServerResponse>>();
+
+  const formatRoomSnapshot = (row: RoomRow) => {
+    let board: Cell[] = [];
+    try {
+      const parsed = JSON.parse(row.board_json);
+      if (Array.isArray(parsed) && parsed.length === 19) board = parsed as Cell[];
+    } catch {
+      board = [];
+    }
+    if (board.length !== 19) {
+      board = [...createInitialState(1).board];
+    }
+    let lastMove = null;
+    if (row.last_move_json) {
+      try {
+        lastMove = JSON.parse(row.last_move_json);
+      } catch {
+        lastMove = null;
+      }
+    }
+    let emote = null;
+    if (row.emote_json) {
+      try {
+        emote = JSON.parse(row.emote_json);
+      } catch {
+        emote = null;
+      }
+    }
+    return {
+      ...row,
+      board,
+      last_move: lastMove,
+      emote,
+      server_now: Date.now(),
+    };
+  };
+
+  const getRoomRow = (code: string): RoomRow | undefined =>
+    db.db.prepare('SELECT * FROM rooms WHERE room_code = ?').get(code) as RoomRow | undefined;
+
+  const broadcastRoom = (code: string): void => {
+    const subs = roomStreams.get(code);
+    if (!subs || subs.size === 0) return;
+    const row = getRoomRow(code);
+    if (!row) {
+      for (const s of subs) {
+        try {
+          s.write(`event: room_closed\ndata: ${JSON.stringify({ room_code: code })}\n\n`);
+          s.end();
+        } catch {
+          // ignore
+        }
+      }
+      roomStreams.delete(code);
+      return;
+    }
+    const payload = `event: room_state\ndata: ${JSON.stringify(formatRoomSnapshot(row))}\n\n`;
+    for (const s of subs) {
+      try {
+        s.write(payload);
+      } catch {
+        subs.delete(s);
+      }
+    }
+  };
+
+  const sseHeartbeat = setInterval(() => {
+    for (const subs of roomStreams.values()) {
+      for (const s of subs) {
+        try {
+          s.write(': ping\n\n');
+        } catch {
+          subs.delete(s);
+        }
+      }
+    }
+  }, 20000);
+  if (typeof sseHeartbeat.unref === 'function') sseHeartbeat.unref();
+
+  const rowToGameState = (row: RoomRow): GameState => {
+    const snap = formatRoomSnapshot(row);
+    return {
+      board: [...snap.board],
+      currentPlayer: (row.current_player === 2 ? 2 : 1) as Player,
+      comboPiece: row.combo_piece === null || row.combo_piece === undefined ? null : Number(row.combo_piece),
+      comboCount: Number(row.combo_count || 0),
+      turnCount: Number(row.turn_count || 0),
+      movesSinceCapture: Number(row.moves_since_capture || 0),
+      p1Captured: Number(row.p1_captured || 0),
+      p2Captured: Number(row.p2_captured || 0),
+      status: (row.game_status || 'playing') as GameStatus,
+      lastMove: snap.last_move
+        ? {
+            from: snap.last_move.from,
+            to: snap.last_move.to,
+            captured: snap.last_move.captured ?? undefined,
+          }
+        : null,
+      positionHistory: {},
+    };
+  };
+
+  const recordOnlineMatchSummary = (row: RoomRow, winnerSeat: 0 | 1 | 2): void => {
+    const now = Date.now();
+    const durationSec = row.match_started_at > 0 ? Math.max(1, Math.round((now - row.match_started_at) / 1000)) : 1;
+    const ins = db.db.prepare(`
+      INSERT INTO match_records (
+        player_id, player_nickname, mode, level_id, result, stars, turns, captures,
+        max_combo, duration_sec, coins_earned, skin_id, created_at
+      ) VALUES (?, ?, 'online_pvp', 0, ?, 0, ?, ?, ?, ?, ?, ?, ?)
+    `);
+    const p1Res = winnerSeat === 1 ? 'win' : winnerSeat === 2 ? 'loss' : 'draw';
+    const p2Res = winnerSeat === 2 ? 'win' : winnerSeat === 1 ? 'loss' : 'draw';
+    ins.run(row.host_id, row.host_name, p1Res, row.turn_count, row.p1_captured, Math.max(1, row.combo_count), durationSec, p1Res === 'win' ? 120 : 45, row.theme_id, now);
+    if (row.guest_id && row.guest_name) {
+      ins.run(row.guest_id, row.guest_name, p2Res, row.turn_count, row.p2_captured, Math.max(1, row.combo_count), durationSec, p2Res === 'win' ? 120 : 45, row.theme_id, now);
+    }
+  };
 
   const requireAdmin = (req: IncomingMessage, res: ServerResponse): { username: string } | null => {
     const auth = req.headers.authorization || '';
@@ -442,38 +565,71 @@ export function createButterflyServer(opts?: {
         return;
       }
 
-      // Friend Team-Up Rooms API
+      // Friend Team-Up & Real-Time Online PvP Rooms API
       if (method === 'POST' && pathname === '/api/rooms') {
         const body = await readBody(req);
         const now = Date.now();
         const roomCode = String(body.roomCode || (1000 + Math.floor(Math.random() * 9000))).slice(0, 8);
-        db.db
-          .prepare(`
-            INSERT INTO rooms (room_code, host_id, host_name, rule_preset, starter_choice, theme_id, status, created_at, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, 'waiting', ?, ?)
-            ON CONFLICT(room_code) DO UPDATE SET
-              host_id = excluded.host_id,
-              host_name = excluded.host_name,
-              guest_id = NULL,
-              guest_name = NULL,
-              rule_preset = excluded.rule_preset,
-              starter_choice = excluded.starter_choice,
-              theme_id = excluded.theme_id,
-              status = 'waiting',
-              updated_at = excluded.updated_at
-          `)
-          .run(
-            roomCode,
-            String(body.hostId || 'host_guest'),
-            String(body.hostName || '蝴蝶棋手').slice(0, 20),
-            String(body.rulePreset || 'classic'),
-            String(body.starterChoice || 'host'),
-            String(body.themeId || 'fruit'),
-            now,
-            now
-          );
-        const room = db.db.prepare('SELECT * FROM rooms WHERE room_code = ?').get(roomCode);
-        sendJson(res, 201, { ok: true, room });
+        const hostId = String(body.hostId || 'host_guest');
+        const hostName = String(body.hostName || '蝴蝶棋手').slice(0, 20);
+        const rulePreset = String(body.rulePreset || 'classic');
+        const starterChoice = String(body.starterChoice || 'host');
+        const themeId = String(body.themeId || 'fruit');
+        const existing = getRoomRow(roomCode);
+
+        if (existing && existing.host_id === hostId && (existing.status === 'waiting' || existing.status === 'ready')) {
+          // Host updated room rule/starter/theme while keeping any seated guest intact!
+          db.db
+            .prepare(`
+              UPDATE rooms SET
+                host_name = ?, rule_preset = ?, starter_choice = ?, theme_id = ?,
+                move_seq = move_seq + 1, updated_at = ?
+              WHERE room_code = ?
+            `)
+            .run(hostName, rulePreset, starterChoice, themeId, now, roomCode);
+        } else {
+          const initBoard = JSON.stringify(createInitialState(1).board);
+          db.db
+            .prepare(`
+              INSERT INTO rooms (
+                room_code, host_id, host_name, guest_id, guest_name, rule_preset, starter_choice, theme_id,
+                status, board_json, current_player, combo_piece, combo_count, turn_count, moves_since_capture,
+                p1_captured, p2_captured, game_status, winner, win_reason, move_seq, last_move_json, emote_json,
+                match_started_at, time_limit_sec, created_at, updated_at
+              ) VALUES (?, ?, ?, NULL, NULL, ?, ?, ?, 'waiting', ?, 1, NULL, 0, 0, 0, 0, 0, 'playing', NULL, '', 1, NULL, NULL, 0, 0, ?, ?)
+              ON CONFLICT(room_code) DO UPDATE SET
+                host_id = excluded.host_id,
+                host_name = excluded.host_name,
+                guest_id = NULL,
+                guest_name = NULL,
+                rule_preset = excluded.rule_preset,
+                starter_choice = excluded.starter_choice,
+                theme_id = excluded.theme_id,
+                status = 'waiting',
+                board_json = excluded.board_json,
+                current_player = 1,
+                combo_piece = NULL,
+                combo_count = 0,
+                turn_count = 0,
+                moves_since_capture = 0,
+                p1_captured = 0,
+                p2_captured = 0,
+                game_status = 'playing',
+                winner = NULL,
+                win_reason = '',
+                move_seq = rooms.move_seq + 1,
+                last_move_json = NULL,
+                emote_json = NULL,
+                match_started_at = 0,
+                time_limit_sec = 0,
+                updated_at = excluded.updated_at
+            `)
+            .run(roomCode, hostId, hostName, rulePreset, starterChoice, themeId, initBoard, now, now);
+        }
+
+        const room = getRoomRow(roomCode)!;
+        broadcastRoom(roomCode);
+        sendJson(res, 201, { ok: true, mySeat: 1, room: formatRoomSnapshot(room) });
         return;
       }
 
@@ -481,34 +637,401 @@ export function createButterflyServer(opts?: {
       if (method === 'POST' && roomJoinMatch) {
         const code = decodeURIComponent(roomJoinMatch[1]);
         const body = await readBody(req);
-        const room = db.db.prepare('SELECT * FROM rooms WHERE room_code = ?').get(code);
+        const room = getRoomRow(code);
         if (!room) {
           sendJson(res, 404, { ok: false, error: '房间不存在或已关闭' });
           return;
         }
+        const guestId = String(body.guestId || `guest_${Date.now()}`);
+        const guestName = String(body.guestName || '微信好友').slice(0, 20);
+
+        if (guestId === room.host_id) {
+          sendJson(res, 200, { ok: true, mySeat: 1, room: formatRoomSnapshot(room) });
+          return;
+        }
+        if (room.guest_id && room.guest_id !== guestId && (room.status === 'playing' || room.status === 'ready')) {
+          sendJson(res, 409, { ok: false, error: '该房间已有两位棋手对弈中，请换个房间' });
+          return;
+        }
+
+        const nextStatus = room.status === 'playing' ? 'playing' : 'ready';
         db.db
-          .prepare('UPDATE rooms SET guest_id = ?, guest_name = ?, status = ?, updated_at = ? WHERE room_code = ?')
+          .prepare(
+            'UPDATE rooms SET guest_id = ?, guest_name = ?, status = ?, move_seq = move_seq + 1, updated_at = ? WHERE room_code = ?'
+          )
+          .run(guestId, guestName, nextStatus, Date.now(), code);
+        const updated = getRoomRow(code)!;
+        broadcastRoom(code);
+        sendJson(res, 200, { ok: true, mySeat: 2, room: formatRoomSnapshot(updated) });
+        return;
+      }
+
+      const roomStartMatch = pathname.match(/^\/api\/rooms\/([^/]+)\/start$/);
+      if (method === 'POST' && roomStartMatch) {
+        const code = decodeURIComponent(roomStartMatch[1]);
+        const room = getRoomRow(code);
+        if (!room) {
+          sendJson(res, 404, { ok: false, error: '房间不存在或已关闭' });
+          return;
+        }
+        if (!room.guest_id) {
+          sendJson(res, 400, { ok: false, error: '需等待受邀好友入座后方可开始联机对局' });
+          return;
+        }
+        if (room.status === 'playing') {
+          sendJson(res, 200, { ok: true, room: formatRoomSnapshot(room) });
+          return;
+        }
+
+        const starter: Player =
+          room.starter_choice === 'guest'
+            ? 2
+            : room.starter_choice === 'random'
+              ? Math.random() < 0.5
+                ? 1
+                : 2
+              : 1;
+        const initState = createInitialState(starter);
+        const now = Date.now();
+        const timeLimitSec = room.rule_preset === 'timed90' ? 90 : 0;
+
+        db.db
+          .prepare(`
+            UPDATE rooms SET
+              status = 'playing',
+              board_json = ?,
+              current_player = ?,
+              combo_piece = NULL,
+              combo_count = 0,
+              turn_count = 0,
+              moves_since_capture = 0,
+              p1_captured = 0,
+              p2_captured = 0,
+              game_status = 'playing',
+              winner = NULL,
+              win_reason = '',
+              move_seq = move_seq + 1,
+              last_move_json = NULL,
+              match_started_at = ?,
+              time_limit_sec = ?,
+              updated_at = ?
+            WHERE room_code = ?
+          `)
+          .run(JSON.stringify(initState.board), starter, now, timeLimitSec, now, code);
+
+        const updated = getRoomRow(code)!;
+        broadcastRoom(code);
+        sendJson(res, 200, { ok: true, room: formatRoomSnapshot(updated) });
+        return;
+      }
+
+      const roomMoveMatch = pathname.match(/^\/api\/rooms\/([^/]+)\/move$/);
+      if (method === 'POST' && roomMoveMatch) {
+        const code = decodeURIComponent(roomMoveMatch[1]);
+        const body = await readBody(req);
+        const room = getRoomRow(code);
+        if (!room) {
+          sendJson(res, 404, { ok: false, error: '房间不存在或已关闭' });
+          return;
+        }
+        if (room.status !== 'playing') {
+          sendJson(res, 409, { ok: false, error: '当前对局尚未开始或已结束', room: formatRoomSnapshot(room) });
+          return;
+        }
+
+        const playerId = String(body.playerId || '');
+        const seat: Player | 0 = playerId === room.host_id ? 1 : playerId === room.guest_id ? 2 : 0;
+        if (seat === 0) {
+          sendJson(res, 403, { ok: false, error: '你不是该房间的对弈成员' });
+          return;
+        }
+        if (seat !== room.current_player) {
+          sendJson(res, 409, { ok: false, error: '还没轮到你落子', room: formatRoomSnapshot(room) });
+          return;
+        }
+
+        const from = Number(body.from);
+        const to = Number(body.to);
+        const state = rowToGameState(room);
+        const legal = getLegalMovesForPiece(state, from).find((m) => m.to === to);
+        if (!legal) {
+          sendJson(res, 400, { ok: false, error: '该步落子不符合规则，已同步最新棋盘', room: formatRoomSnapshot(room) });
+          return;
+        }
+
+        const resMove = applyMove(state, legal);
+        const next = resMove.nextState;
+        const now = Date.now();
+        const nextSeq = room.move_seq + 1;
+
+        let nextRoomStatus: 'playing' | 'finished' = 'playing';
+        let winnerSeat: number | null = null;
+        let winReason = '';
+
+        // 1. Check room preset: capture5
+        if (room.rule_preset === 'capture5' && !resMove.comboContinued) {
+          if (next.p1Captured >= 5) {
+            nextRoomStatus = 'finished';
+            winnerSeat = 1;
+            winReason = `先吃 5 子 · ${room.host_name} 胜出！`;
+          } else if (next.p2Captured >= 5) {
+            nextRoomStatus = 'finished';
+            winnerSeat = 2;
+            winReason = `先吃 5 子 · ${room.guest_name || '受邀好友'} 胜出！`;
+          }
+        }
+
+        // 2. Check room preset: timed90 expiration
+        if (
+          nextRoomStatus === 'playing' &&
+          room.time_limit_sec > 0 &&
+          room.match_started_at > 0 &&
+          now - room.match_started_at >= room.time_limit_sec * 1000
+        ) {
+          nextRoomStatus = 'finished';
+          if (next.p1Captured > next.p2Captured) {
+            winnerSeat = 1;
+            winReason = `90 秒限时结算 · ${room.host_name} 吃子领先获胜！`;
+          } else if (next.p2Captured > next.p1Captured) {
+            winnerSeat = 2;
+            winReason = `90 秒限时结算 · ${room.guest_name || '受邀好友'} 吃子领先获胜！`;
+          } else {
+            winnerSeat = 0;
+            winReason = '90 秒时间到 · 双方平局！';
+          }
+        }
+
+        // 3. Check standard board win / stalemate / draw
+        if (nextRoomStatus === 'playing' && next.status !== 'playing') {
+          nextRoomStatus = 'finished';
+          const w = getWinner(next.status);
+          if (w === 1) {
+            winnerSeat = 1;
+            winReason = next.status === 'p1_win_stalemate' ? `${room.host_name} 围堵困毙获胜！` : `${room.host_name} 全歼获胜！`;
+          } else if (w === 2) {
+            winnerSeat = 2;
+            winReason = next.status === 'p2_win_stalemate' ? `${room.guest_name || '受邀好友'} 围堵困毙获胜！` : `${room.guest_name || '受邀好友'} 全歼获胜！`;
+          } else {
+            winnerSeat = 0;
+            winReason = '双方和棋！';
+          }
+        }
+
+        const lastMovePayload = {
+          seq: nextSeq,
+          player: seat,
+          from: legal.from,
+          to: legal.to,
+          captured: legal.captured ?? null,
+          comboContinued: resMove.comboContinued,
+          comboCount: resMove.comboCount,
+          ts: now,
+        };
+
+        db.db
+          .prepare(`
+            UPDATE rooms SET
+              status = ?,
+              board_json = ?,
+              current_player = ?,
+              combo_piece = ?,
+              combo_count = ?,
+              turn_count = ?,
+              moves_since_capture = ?,
+              p1_captured = ?,
+              p2_captured = ?,
+              game_status = ?,
+              winner = ?,
+              win_reason = ?,
+              move_seq = ?,
+              last_move_json = ?,
+              updated_at = ?
+            WHERE room_code = ?
+          `)
           .run(
-            String(body.guestId || `guest_${Date.now()}`),
-            String(body.guestName || '微信好友').slice(0, 20),
-            'ready',
-            Date.now(),
+            nextRoomStatus,
+            JSON.stringify(next.board),
+            next.currentPlayer,
+            next.comboPiece,
+            next.comboCount,
+            next.turnCount,
+            next.movesSinceCapture,
+            next.p1Captured,
+            next.p2Captured,
+            next.status,
+            winnerSeat,
+            winReason,
+            nextSeq,
+            JSON.stringify(lastMovePayload),
+            now,
             code
           );
-        const updated = db.db.prepare('SELECT * FROM rooms WHERE room_code = ?').get(code);
-        sendJson(res, 200, { ok: true, room: updated });
+
+        const updated = getRoomRow(code)!;
+        if (nextRoomStatus === 'finished' && winnerSeat !== null) {
+          recordOnlineMatchSummary(updated, winnerSeat as 0 | 1 | 2);
+        }
+        broadcastRoom(code);
+        sendJson(res, 200, { ok: true, room: formatRoomSnapshot(updated) });
+        return;
+      }
+
+      const roomEmoteMatch = pathname.match(/^\/api\/rooms\/([^/]+)\/emote$/);
+      if (method === 'POST' && roomEmoteMatch) {
+        const code = decodeURIComponent(roomEmoteMatch[1]);
+        const body = await readBody(req);
+        const room = getRoomRow(code);
+        if (!room) {
+          sendJson(res, 404, { ok: false, error: '房间不存在' });
+          return;
+        }
+        const playerId = String(body.playerId || '');
+        const seat: Player | 0 = playerId === room.host_id ? 1 : playerId === room.guest_id ? 2 : 0;
+        if (seat === 0) {
+          sendJson(res, 403, { ok: false, error: '无权发送房间表情' });
+          return;
+        }
+        const text = String(body.text || '').trim().slice(0, 24);
+        if (!text) {
+          sendJson(res, 400, { ok: false, error: '内容不能为空' });
+          return;
+        }
+        const now = Date.now();
+        const emoteObj = { seq: now, player: seat, text, ts: now };
+        db.db
+          .prepare('UPDATE rooms SET emote_json = ?, updated_at = ? WHERE room_code = ?')
+          .run(JSON.stringify(emoteObj), now, code);
+        const updated = getRoomRow(code)!;
+        broadcastRoom(code);
+        sendJson(res, 200, { ok: true, room: formatRoomSnapshot(updated) });
+        return;
+      }
+
+      const roomResignMatch = pathname.match(/^\/api\/rooms\/([^/]+)\/resign$/);
+      if (method === 'POST' && roomResignMatch) {
+        const code = decodeURIComponent(roomResignMatch[1]);
+        const body = await readBody(req);
+        const room = getRoomRow(code);
+        if (!room) {
+          sendJson(res, 404, { ok: false, error: '房间不存在' });
+          return;
+        }
+        const playerId = String(body.playerId || '');
+        const seat: Player | 0 = playerId === room.host_id ? 1 : playerId === room.guest_id ? 2 : 0;
+        if (seat === 0) {
+          sendJson(res, 403, { ok: false, error: '无权操作该房间' });
+          return;
+        }
+        if (room.status === 'finished') {
+          sendJson(res, 200, { ok: true, room: formatRoomSnapshot(room) });
+          return;
+        }
+        const winnerSeat: Player = seat === 1 ? 2 : 1;
+        const loserName = seat === 1 ? room.host_name : room.guest_name || '受邀好友';
+        const winReason = `${loserName} 认输 · 对手获胜！`;
+        db.db
+          .prepare(`
+            UPDATE rooms SET status = 'finished', winner = ?, win_reason = ?, move_seq = move_seq + 1, updated_at = ?
+            WHERE room_code = ?
+          `)
+          .run(winnerSeat, winReason, Date.now(), code);
+        const updated = getRoomRow(code)!;
+        recordOnlineMatchSummary(updated, winnerSeat);
+        broadcastRoom(code);
+        sendJson(res, 200, { ok: true, room: formatRoomSnapshot(updated) });
+        return;
+      }
+
+      const roomRematchMatch = pathname.match(/^\/api\/rooms\/([^/]+)\/rematch$/);
+      if (method === 'POST' && roomRematchMatch) {
+        const code = decodeURIComponent(roomRematchMatch[1]);
+        const room = getRoomRow(code);
+        if (!room) {
+          sendJson(res, 404, { ok: false, error: '房间不存在' });
+          return;
+        }
+        if (!room.guest_id) {
+          sendJson(res, 400, { ok: false, error: '好友尚未入座' });
+          return;
+        }
+        const starter: Player =
+          room.starter_choice === 'guest'
+            ? 2
+            : room.starter_choice === 'random'
+              ? Math.random() < 0.5
+                ? 1
+                : 2
+              : 1;
+        const initState = createInitialState(starter);
+        const now = Date.now();
+        const timeLimitSec = room.rule_preset === 'timed90' ? 90 : 0;
+        db.db
+          .prepare(`
+            UPDATE rooms SET
+              status = 'playing',
+              board_json = ?,
+              current_player = ?,
+              combo_piece = NULL,
+              combo_count = 0,
+              turn_count = 0,
+              moves_since_capture = 0,
+              p1_captured = 0,
+              p2_captured = 0,
+              game_status = 'playing',
+              winner = NULL,
+              win_reason = '',
+              move_seq = move_seq + 1,
+              last_move_json = NULL,
+              match_started_at = ?,
+              time_limit_sec = ?,
+              updated_at = ?
+            WHERE room_code = ?
+          `)
+          .run(JSON.stringify(initState.board), starter, now, timeLimitSec, now, code);
+        const updated = getRoomRow(code)!;
+        broadcastRoom(code);
+        sendJson(res, 200, { ok: true, room: formatRoomSnapshot(updated) });
+        return;
+      }
+
+      const roomStreamMatch = pathname.match(/^\/api\/rooms\/([^/]+)\/stream$/);
+      if (method === 'GET' && roomStreamMatch) {
+        const code = decodeURIComponent(roomStreamMatch[1]);
+        const room = getRoomRow(code);
+        if (!room) {
+          sendJson(res, 404, { ok: false, error: '房间不存在' });
+          return;
+        }
+        res.writeHead(200, {
+          'Content-Type': 'text/event-stream; charset=utf-8',
+          'Cache-Control': 'no-cache, no-transform',
+          Connection: 'keep-alive',
+          'Access-Control-Allow-Origin': '*',
+          'X-Accel-Buffering': 'no',
+        });
+        res.write(`event: room_state\ndata: ${JSON.stringify(formatRoomSnapshot(room))}\n\n`);
+        let set = roomStreams.get(code);
+        if (!set) {
+          set = new Set();
+          roomStreams.set(code, set);
+        }
+        set.add(res);
+        req.on('close', () => {
+          set?.delete(res);
+          if (set && set.size === 0) roomStreams.delete(code);
+        });
         return;
       }
 
       const roomGetMatch = pathname.match(/^\/api\/rooms\/([^/]+)$/);
       if (method === 'GET' && roomGetMatch) {
         const code = decodeURIComponent(roomGetMatch[1]);
-        const room = db.db.prepare('SELECT * FROM rooms WHERE room_code = ?').get(code);
+        const room = getRoomRow(code);
         if (!room) {
           sendJson(res, 404, { ok: false, error: '房间不存在' });
           return;
         }
-        sendJson(res, 200, { ok: true, room });
+        sendJson(res, 200, { ok: true, room: formatRoomSnapshot(room) });
         return;
       }
 
@@ -719,6 +1242,7 @@ export function createButterflyServer(opts?: {
         if (method === 'DELETE' && adminRoomDel) {
           const code = decodeURIComponent(adminRoomDel[1]);
           db.db.prepare('DELETE FROM rooms WHERE room_code = ?').run(code);
+          broadcastRoom(code);
           db.logAdminAction(admin.username, 'close_room', `#${code}`, '管理员强制解散约战房间');
           sendJson(res, 200, { ok: true });
           return;
@@ -827,6 +1351,17 @@ export function createButterflyServer(opts?: {
     db,
     close: () =>
       new Promise<void>((resolve) => {
+        clearInterval(sseHeartbeat);
+        for (const subs of roomStreams.values()) {
+          for (const s of subs) {
+            try {
+              s.end();
+            } catch {
+              // ignore
+            }
+          }
+        }
+        roomStreams.clear();
         server.close(() => {
           db.close();
           resolve();

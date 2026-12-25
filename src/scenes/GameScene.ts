@@ -24,6 +24,7 @@ import {
   countPieces,
   createInitialState,
   GameState,
+  GameStatus,
   getLegalMovesForPiece,
   getWinner,
   MoveAction,
@@ -32,6 +33,7 @@ import {
 import {
   BOARD_BOX_HEIGHT,
   BOARD_BOX_WIDTH,
+  Cell,
   hitTestNode,
   NODES,
   Player,
@@ -43,6 +45,7 @@ import {
   PieceFlightAnim,
   ScatterPieceAnim,
 } from '../render/BoardRenderer';
+import { OnlineRoomSnapshot } from '../systems/ApiClient';
 import { ParticleSystem } from '../render/ParticleSystem';
 import {
   drawCard,
@@ -173,6 +176,15 @@ export class GameScene implements Scene {
   private roomConfig: RoomMatchConfig | null = null;
   private roomWinnerOverride: Player | 'draw' | null = null;
 
+  // Real-time online PvP synchronization state
+  private mySeat: Player = 1;
+  private onlineMoveSeq = 0;
+  private onlineLastEmoteSeq = 0;
+  private onlineMoveInFlight = false;
+  private onlineRoomClosed = false;
+  private onlineWinReason = '';
+  private unsubOnlineRoom: (() => void) | null = null;
+
   private boardOffsetX = 0;
   private boardOffsetY = 236;
 
@@ -180,15 +192,151 @@ export class GameScene implements Scene {
     this.ctx = ctx;
   }
 
+  private cleanupOnlineSync(): void {
+    if (this.unsubOnlineRoom) {
+      this.unsubOnlineRoom();
+      this.unsubOnlineRoom = null;
+    }
+    this.onlineMoveInFlight = false;
+  }
+
+  onExit(): void {
+    this.cleanupOnlineSync();
+  }
+
   onEnter(params?: unknown): void {
+    this.cleanupOnlineSync();
     const cfg = (params as GameLaunchConfig | undefined) ?? { mode: 'ai', difficulty: 'medium' };
     this.mode = cfg.mode;
     this.difficulty = cfg.difficulty ?? 'medium';
     this.campaignLevel = cfg.campaignLevel ?? null;
     this.endgame = cfg.endgame ?? null;
     this.roomConfig = cfg.roomConfig ?? null;
+    this.mySeat = cfg.roomConfig?.mySeat ?? 1;
+    this.onlineMoveSeq = 0;
+    this.onlineLastEmoteSeq = 0;
+    this.onlineRoomClosed = false;
+    this.onlineWinReason = '';
     this.configureOpponentName();
     this.resetMatch(false);
+
+    if (this.mode === 'online_pvp' && this.roomConfig) {
+      this.startOnlineMatchSync(this.roomConfig.roomCode);
+    }
+  }
+
+  private startOnlineMatchSync(code: string): void {
+    this.cleanupOnlineSync();
+    void this.ctx.apiClient.fetchOnlineRoom(code).then((snap) => {
+      if (snap) this.handleOnlineSnapshot(snap, true);
+    });
+    this.unsubOnlineRoom = this.ctx.apiClient.subscribeOnlineRoom(
+      code,
+      (snap) => this.handleOnlineSnapshot(snap, false),
+      () => {
+        this.onlineRoomClosed = true;
+        this.ctx.showToast(`联机房间 #${code} 已关闭`);
+      }
+    );
+  }
+
+  private applyServerBoardState(snap: OnlineRoomSnapshot): void {
+    this.state = {
+      board: [...snap.board] as Cell[],
+      currentPlayer: (snap.current_player === 2 ? 2 : 1) as Player,
+      comboPiece: snap.combo_piece === null || snap.combo_piece === undefined ? null : Number(snap.combo_piece),
+      comboCount: Number(snap.combo_count || 0),
+      turnCount: Number(snap.turn_count || 0),
+      movesSinceCapture: Number(snap.moves_since_capture || 0),
+      p1Captured: Number(snap.p1_captured || 0),
+      p2Captured: Number(snap.p2_captured || 0),
+      status: (snap.game_status || 'playing') as GameStatus,
+      lastMove: snap.last_move
+        ? {
+            from: snap.last_move.from,
+            to: snap.last_move.to,
+            captured: snap.last_move.captured ?? undefined,
+          }
+        : null,
+      positionHistory: {},
+    };
+    if (this.state.comboPiece !== null && this.state.currentPlayer === this.mySeat) {
+      this.selectedNode = this.state.comboPiece;
+      this.legalMoves = getLegalMovesForPiece(this.state, this.selectedNode);
+    } else {
+      this.selectedNode = -1;
+      this.legalMoves = [];
+    }
+    if (snap.time_limit_sec > 0 && snap.match_started_at > 0) {
+      const elapsedSec = Math.max(0, (snap.server_now - snap.match_started_at) / 1000);
+      this.timeLimitSec = snap.time_limit_sec;
+      this.timeRemainingSec = Math.max(0, snap.time_limit_sec - elapsedSec);
+    }
+  }
+
+  private handleOnlineSnapshot(snap: OnlineRoomSnapshot, isInitial: boolean): void {
+    if (this.mode !== 'online_pvp') return;
+
+    // 1. Live remote emotes
+    if (snap.emote && snap.emote.seq > this.onlineLastEmoteSeq) {
+      this.onlineLastEmoteSeq = snap.emote.seq;
+      if (!isInitial && snap.emote.player !== this.mySeat) {
+        this.activeEmote = { text: snap.emote.text, player: snap.emote.player, life: 2.2 };
+        this.ctx.audio.playSelect();
+      }
+    }
+
+    // 2. Rematch triggered by either player while on settlement screen!
+    if (this.settlement && snap.status === 'playing' && snap.move_seq > this.onlineMoveSeq) {
+      this.onlineMoveSeq = snap.move_seq;
+      this.resetMatch(true);
+      this.applyServerBoardState(snap);
+      this.ctx.showToast('双方已开启新一局在线对弈！');
+      return;
+    }
+
+    // 3. Authoritative board / move progression
+    if (snap.move_seq > this.onlineMoveSeq) {
+      const lm = snap.last_move;
+      const canAnimateSingleRemoteHop =
+        !isInitial &&
+        !this.flight &&
+        lm !== null &&
+        lm.player !== this.mySeat &&
+        snap.move_seq === this.onlineMoveSeq + 1 &&
+        this.state.board[lm.from] === lm.player;
+
+      this.onlineMoveSeq = snap.move_seq;
+
+      if (canAnimateSingleRemoteHop && lm) {
+        this.startAnimatedMove(
+          {
+            from: lm.from,
+            to: lm.to,
+            captured: lm.captured !== null ? lm.captured : undefined,
+          },
+          false,
+          true
+        );
+      } else if (!this.flight) {
+        this.applyServerBoardState(snap);
+      }
+    } else if (isInitial) {
+      this.onlineMoveSeq = snap.move_seq;
+      this.applyServerBoardState(snap);
+    }
+
+    // 4. Authoritative match end (annihilation / capture5 / timed90 / opponent resign)
+    if (snap.status === 'finished' && !this.settlement && !this.bonusSweep) {
+      if (!this.flight) {
+        this.applyServerBoardState(snap);
+      }
+      this.roomWinnerOverride = snap.winner === 1 ? 1 : snap.winner === 2 ? 2 : 'draw';
+      this.onlineWinReason = snap.win_reason || '';
+      if (!this.flight) {
+        this.finishMatch();
+      }
+    }
   }
 
   private configureOpponentName(): void {
@@ -225,7 +373,7 @@ export class GameScene implements Scene {
     const customBoard = this.mode === 'endgame' && this.endgame ? [...this.endgame.board] : undefined;
     const starter: Player = this.roomConfig ? this.roomConfig.startingPlayer : 1;
     this.state = createInitialState(starter, customBoard);
-    this.initialP1Count = countPieces(this.state.board, 1);
+    this.initialP1Count = countPieces(this.state.board, this.mode === 'online_pvp' ? this.mySeat : 1);
     this.history = [];
     this.selectedNode = -1;
     this.legalMoves = [];
@@ -234,7 +382,7 @@ export class GameScene implements Scene {
     this.pendingMove = null;
     this.drag = null;
     this.aiQueue = [];
-    this.aiTimer = starter === 2 && this.mode !== 'local2p' ? 0.55 : 0;
+    this.aiTimer = starter === 2 && this.mode !== 'local2p' && this.mode !== 'online_pvp' ? 0.55 : 0;
     this.matchStartTime = Date.now();
     this.matchMaxCombo = 0;
     this.p1TurnsUsed = 0;
@@ -372,11 +520,14 @@ export class GameScene implements Scene {
     if (this.state.status !== 'playing' || this.campaignObjectiveWon) return false;
     if (this.rescueModal || this.settlement || this.bonusSweep) return false;
     if (this.scatterPieces.length > 0 || this.dropInPieces.length > 0) return false;
+    if (this.mode === 'online_pvp') {
+      return this.state.currentPlayer === this.mySeat && !this.onlineMoveInFlight && !this.onlineRoomClosed;
+    }
     if (this.mode === 'local2p') return true;
     return this.state.currentPlayer === 1;
   }
 
-  private startAnimatedMove(action: MoveAction, saveHistory: boolean): void {
+  private startAnimatedMove(action: MoveAction, saveHistory: boolean, fromRemote = false): void {
     if (saveHistory && this.state.comboPiece === null) {
       this.history.push(cloneState(this.state));
       if (this.history.length > 20) this.history.shift();
@@ -387,9 +538,42 @@ export class GameScene implements Scene {
     this.hintPath = null;
     this.drag = null;
 
+    if (this.mode === 'online_pvp' && !fromRemote && this.roomConfig) {
+      this.onlineMoveInFlight = true;
+      const roomCode = this.roomConfig.roomCode;
+      void this.ctx.apiClient
+        .submitOnlineMove(roomCode, action.from, action.to, this.onlineMoveSeq)
+        .then((res) => {
+          this.onlineMoveInFlight = false;
+          if (!res) {
+            this.ctx.showToast('网络波动，正在重新同步棋盘…');
+            void this.ctx.apiClient.fetchOnlineRoom(roomCode).then((s) => {
+              if (s) this.handleOnlineSnapshot(s, false);
+            });
+            return;
+          }
+          if (res.ok && res.room) {
+            this.onlineMoveSeq = Math.max(this.onlineMoveSeq, res.room.move_seq);
+            if (res.room.status === 'finished' && !this.settlement && !this.flight) {
+              this.roomWinnerOverride =
+                res.room.winner === 1 ? 1 : res.room.winner === 2 ? 2 : 'draw';
+              this.onlineWinReason = res.room.win_reason || '';
+              this.finishMatch();
+            }
+          } else {
+            if (res.room) {
+              this.onlineMoveSeq = res.room.move_seq;
+              this.applyServerBoardState(res.room);
+            }
+            if (res.error) this.ctx.showToast(res.error);
+          }
+        });
+    }
+
     // Detect Finishing Blow (board win OR campaign target reached on last step!)
     let isFinishingBlow = false;
-    if (player === 1) {
+    const myWinSide: Player = this.mode === 'online_pvp' ? this.mySeat : 1;
+    if (player === myWinSide) {
       try {
         const preview = applyMove(this.state, action);
         const pWinner = getWinner(preview.nextState.status);
@@ -403,7 +587,7 @@ export class GameScene implements Scene {
             maxCombo: nextMaxCombo,
             winner: pWinner,
           });
-        if (pWinner === 1 || goalMet) {
+        if (pWinner === myWinSide || goalMet) {
           isFinishingBlow = true;
           this.hitStopTimer =
             GAME_SYSTEMS.victory_juice_sequence.phase_1_finishing_blow.slow_motion_duration_ms / 1000;
@@ -537,19 +721,28 @@ export class GameScene implements Scene {
     if (this.roomConfig?.rulePreset === 'capture5' && !res.comboContinued) {
       if (this.state.p1Captured >= 5) {
         this.roomWinnerOverride = 1;
-        this.triggerPhase1VictoryJuice(action.to);
+        if (this.mode !== 'online_pvp' || this.mySeat === 1) {
+          this.triggerPhase1VictoryJuice(action.to);
+        } else {
+          this.finishMatch();
+        }
         return;
       }
       if (this.state.p2Captured >= 5) {
         this.roomWinnerOverride = 2;
-        this.finishMatch();
+        if (this.mode === 'online_pvp' && this.mySeat === 2) {
+          this.triggerPhase1VictoryJuice(action.to);
+        } else {
+          this.finishMatch();
+        }
         return;
       }
     }
 
     // 2. Check standard board game end (annihilation / stalemate / draw)
     if (this.state.status !== 'playing') {
-      if (winner === 1 && (wasFinishing || this.mode === 'endgame')) {
+      const mySide: Player = this.mode === 'online_pvp' ? this.mySeat : 1;
+      if (winner === mySide && (wasFinishing || this.mode === 'endgame')) {
         this.triggerPhase1VictoryJuice(action.to);
       } else {
         this.finishMatch();
@@ -571,9 +764,9 @@ export class GameScene implements Scene {
       return;
     }
 
-    if (!this.isHumanTurn() && this.aiQueue.length === 0) {
+    if (this.mode !== 'online_pvp' && !this.isHumanTurn() && this.aiQueue.length === 0) {
       this.aiTimer = 0.38;
-    } else if (!this.isHumanTurn() && this.aiQueue.length > 0) {
+    } else if (this.mode !== 'online_pvp' && !this.isHumanTurn() && this.aiQueue.length > 0) {
       this.aiTimer = 0.24;
     }
   }
@@ -649,6 +842,11 @@ export class GameScene implements Scene {
     if (this.forcedCampaignFailReason) {
       result = 'loss';
       reasonText = this.forcedCampaignFailReason;
+    } else if (this.mode === 'online_pvp') {
+      result = winner === this.mySeat ? 'win' : winner === 'draw' || winner === null ? 'draw' : 'loss';
+      reasonText =
+        this.onlineWinReason ||
+        (result === 'win' ? '在线好友对弈 · 漂亮拿下本局！' : result === 'loss' ? '好友棋高一着 · 再战一局！' : '双方握手言和！');
     } else if (this.roomWinnerOverride !== null) {
       if (this.mode === 'local2p') {
         result = winner === 'draw' ? 'draw' : 'win';
@@ -1000,8 +1198,8 @@ export class GameScene implements Scene {
       return;
     }
 
-    // AI Turn Execution
-    if (!this.isHumanTurn() && this.state.status === 'playing' && !this.campaignObjectiveWon) {
+    // AI Turn Execution (never runs in local2p or online_pvp!)
+    if (this.mode !== 'online_pvp' && !this.isHumanTurn() && this.state.status === 'playing' && !this.campaignObjectiveWon) {
       this.aiTimer -= dt;
       if (this.aiTimer <= 0) {
         if (this.aiQueue.length === 0) {
@@ -1171,7 +1369,7 @@ export class GameScene implements Scene {
           ? ' · 先吃5子'
           : '';
     const modeLabel = this.roomConfig
-      ? `好友房 #${this.roomConfig.roomCode}`
+      ? `${this.mode === 'online_pvp' ? '联机房' : '好友房'} #${this.roomConfig.roomCode}`
       : this.mode === 'ranked'
         ? '1v1 排位赛'
         : this.mode === 'ai'
@@ -1189,19 +1387,27 @@ export class GameScene implements Scene {
       292,
       46,
       `${modeLabel}${roomRuleTag || streakTag || ` · 第${this.p1TurnsUsed + 1}步`}`,
-      'rgba(74, 47, 27, 0.1)',
-      pal.textPrimary,
+      this.mode === 'online_pvp' ? 'rgba(7, 193, 96, 0.16)' : 'rgba(74, 47, 27, 0.1)',
+      this.mode === 'online_pvp' ? '#078A45' : pal.textPrimary,
       19
     );
 
-    // Inline restart button in top bar
+    // Inline restart / resign button in top bar
     const restartTopRect = { x: 458, y: 39, w: 94, h: 46 };
-    drawPill(c, restartTopRect.x, restartTopRect.y, restartTopRect.w, restartTopRect.h, '重开', 'rgba(130,90,50,0.14)', pal.textPrimary, 19);
+    const topActionLabel = this.mode === 'online_pvp' ? '认输' : '重开';
+    drawPill(c, restartTopRect.x, restartTopRect.y, restartTopRect.w, restartTopRect.h, topActionLabel, 'rgba(130,90,50,0.14)', pal.textPrimary, 19);
     this.hits.push({
       id: 'restart_inline',
       rect: restartTopRect,
       onTap: () => {
         this.ctx.audio.playTap();
+        if (this.mode === 'online_pvp' && this.roomConfig) {
+          void this.ctx.apiClient.resignOnlineRoom(this.roomConfig.roomCode).then((snap) => {
+            if (snap) this.handleOnlineSnapshot(snap, false);
+          });
+          this.ctx.showToast('已发起认输结算');
+          return;
+        }
         this.resetMatch(false);
         this.ctx.showToast('本关已重置');
       },
@@ -1304,7 +1510,14 @@ export class GameScene implements Scene {
       return;
     }
 
-    // Opponent Strip for Endgame Challenge / AI / Ranked / Local 2P
+    // Opponent Strip for Endgame Challenge / AI / Ranked / Local 2P / Online PvP
+    const oppSeat: Player = this.mode === 'online_pvp' ? (this.mySeat === 1 ? 2 : 1) : 2;
+    const oppCount = countPieces(this.state.board, oppSeat);
+    const isOppTurn = this.state.currentPlayer === oppSeat && this.state.status === 'playing';
+    const oppAssetKey = oppSeat === 2 ? theme.topAssetKey : theme.bottomAssetKey;
+    const oppCampName = oppSeat === 2 ? `${theme.topName}(上方)` : `${theme.bottomName}(下方)`;
+    const oppRingColor = oppSeat === 2 ? theme.topRingColor : theme.bottomRingColor;
+
     drawCard(
       c,
       30,
@@ -1313,11 +1526,11 @@ export class GameScene implements Scene {
       86,
       26,
       pal.cardBg,
-      isP2Turn ? theme.topRingColor : 'rgba(130,90,50,0.15)',
+      isOppTurn ? oppRingColor : 'rgba(130,90,50,0.15)',
       true
     );
 
-    const topImg = this.ctx.assets.get(theme.topAssetKey);
+    const topImg = this.ctx.assets.get(oppAssetKey);
     if (topImg) {
       c.drawImage(topImg as unknown as CanvasImageSource, 46, cardY + 11, 64, 64);
     }
@@ -1332,19 +1545,19 @@ export class GameScene implements Scene {
     const sub =
       this.mode === 'endgame' && this.endgame
         ? `${this.endgame.subtitle}${this.goldenEggNode >= 0 ? ' · 含金橘彩蛋' : ''}`
-        : `阵营：${theme.topName} · 剩余 ${p2Count} 子`;
-    c.fillText(sub.length > 24 ? sub.slice(0, 24) + '…' : sub, 124, cardY + 64);
+        : `阵营：${this.mode === 'online_pvp' ? oppCampName : theme.topName} · 剩余 ${oppCount} 子`;
+    c.fillText(sub.length > 26 ? sub.slice(0, 26) + '…' : sub, 124, cardY + 64);
     c.restore();
 
-    if (isP2Turn) {
+    if (isOppTurn) {
       drawPill(
         c,
         viewW - 204,
         cardY + 21,
         156,
         44,
-        this.mode === 'local2p' ? '上方回合' : '对手思考中…',
-        theme.topRingColor,
+        this.mode === 'local2p' ? '上方回合' : this.mode === 'online_pvp' ? '好友思考中…' : '对手思考中…',
+        oppRingColor,
         '#FFFFFF',
         19
       );
@@ -1361,8 +1574,12 @@ export class GameScene implements Scene {
   ): void {
     const pal = theme.palette;
     const profile = this.ctx.store.profile;
-    const p1Count = countPieces(this.state.board, 1);
-    const isP1Turn = this.state.currentPlayer === 1 && this.state.status === 'playing' && !this.campaignObjectiveWon;
+    const mySide: Player = this.mode === 'online_pvp' ? this.mySeat : 1;
+    const myCount = countPieces(this.state.board, mySide);
+    const myCaptured = mySide === 1 ? this.state.p1Captured : this.state.p2Captured;
+    const isMyTurn = this.state.currentPlayer === mySide && this.state.status === 'playing' && !this.campaignObjectiveWon;
+    const myAssetKey = mySide === 1 ? theme.bottomAssetKey : theme.topAssetKey;
+    const myRingColor = mySide === 1 ? theme.bottomRingColor : theme.topRingColor;
     const hudY = Math.min(viewH - 224, this.boardOffsetY + BOARD_BOX_HEIGHT + 12);
 
     drawCard(
@@ -1373,11 +1590,11 @@ export class GameScene implements Scene {
       82,
       26,
       pal.cardBg,
-      isP1Turn ? theme.bottomRingColor : 'rgba(130,90,50,0.15)',
+      isMyTurn ? myRingColor : 'rgba(130,90,50,0.15)',
       true
     );
 
-    const botImg = this.ctx.assets.get(theme.bottomAssetKey);
+    const botImg = this.ctx.assets.get(myAssetKey);
     if (botImg) {
       c.drawImage(botImg as unknown as CanvasImageSource, 46, hudY + 9, 64, 64);
     }
@@ -1387,16 +1604,24 @@ export class GameScene implements Scene {
     c.fillStyle = pal.textPrimary;
     c.font = '800 24px "PingFang SC", sans-serif';
     const rank = getRankForRating(profile.rating);
-    c.fillText(this.mode === 'local2p' ? '下方玩家（P1）' : `${profile.nickname} · ${rank.name}`, 124, hudY + 32);
+    const selfTitle =
+      this.mode === 'local2p'
+        ? '下方玩家（P1）'
+        : this.mode === 'online_pvp'
+          ? `${profile.nickname}（${mySide === 1 ? '房主·下方' : '受邀·上方'}）`
+          : `${profile.nickname} · ${rank.name}`;
+    c.fillText(selfTitle, 124, hudY + 32);
     c.fillStyle = pal.textSecondary;
     c.font = '600 19px "PingFang SC", sans-serif';
-    c.fillText(`我方剩 ${p1Count} 子 · 已吃 ${this.state.p1Captured} 子 · 最高连跳 ×${Math.max(1, this.matchMaxCombo)}`, 124, hudY + 61);
+    c.fillText(`我方剩 ${myCount} 子 · 已吃 ${myCaptured} 子 · 最高连跳 ×${Math.max(1, this.matchMaxCombo)}`, 124, hudY + 61);
     c.restore();
 
-    if (this.state.comboPiece !== null && isP1Turn) {
+    if (this.state.comboPiece !== null && isMyTurn) {
       drawPill(c, viewW - 224, hudY + 19, 176, 44, `连跳中 ×${this.state.comboCount} 继续!`, '#E8613C', '#FFFFFF', 20);
-    } else if (isP1Turn) {
-      drawPill(c, viewW - 188, hudY + 19, 140, 44, '轮到你落子', theme.bottomRingColor, '#FFFFFF', 20);
+    } else if (isMyTurn) {
+      drawPill(c, viewW - 188, hudY + 19, 140, 44, '轮到你落子', myRingColor, '#FFFFFF', 20);
+    } else if (this.mode === 'online_pvp' && this.state.status === 'playing') {
+      drawPill(c, viewW - 204, hudY + 19, 156, 44, '等待对手落子', 'rgba(130,90,50,0.14)', pal.textSecondary, 18);
     }
 
     const barY = hudY + 96;
@@ -1619,8 +1844,12 @@ export class GameScene implements Scene {
         rect,
         onTap: () => {
           this.ctx.audio.playSelect();
-          this.activeEmote = { text: em.text, player: 1, life: 2.0 };
+          const seat: Player = this.mode === 'online_pvp' ? this.mySeat : 1;
+          this.activeEmote = { text: em.text, player: seat, life: 2.0 };
           this.showEmoteMenu = false;
+          if (this.mode === 'online_pvp' && this.roomConfig) {
+            void this.ctx.apiClient.sendOnlineEmote(this.roomConfig.roomCode, em.text);
+          }
         },
       });
     });
@@ -2048,6 +2277,10 @@ export class GameScene implements Scene {
           this.startSeamlessTransition({ kind: 'campaign', level: nextCampaign });
         } else if (nextEndgame) {
           this.startSeamlessTransition({ kind: 'endgame', puzzle: nextEndgame });
+        } else if (this.mode === 'online_pvp' && this.roomConfig) {
+          void this.ctx.apiClient.rematchOnlineRoom(this.roomConfig.roomCode).then((snap) => {
+            if (snap) this.handleOnlineSnapshot(snap, false);
+          });
         } else {
           this.resetMatch(true);
         }
@@ -2188,6 +2421,10 @@ export class GameScene implements Scene {
 
   private handleUndo(): void {
     this.ctx.audio.playTap();
+    if (this.mode === 'online_pvp') {
+      this.ctx.showToast('好友实时联机局为公平竞技，暂不支持悔棋');
+      return;
+    }
     if (this.flight || this.settlement || this.rescueModal || this.bonusSweep) return;
     if (this.history.length === 0) {
       this.ctx.showToast('当前没有可悔棋的步骤');
@@ -2235,6 +2472,10 @@ export class GameScene implements Scene {
 
   private handleHint(): void {
     this.ctx.audio.playTap();
+    if (this.mode === 'online_pvp') {
+      this.ctx.showToast('好友实时联机局为公平竞技，暂不支持 AI 提示');
+      return;
+    }
     if (!this.isHumanTurn() || this.flight || this.settlement || this.rescueModal) return;
 
     const doHint = () => {
