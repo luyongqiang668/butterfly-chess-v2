@@ -38,6 +38,7 @@ import { Analytics } from '../src/systems/Analytics';
 import { Store } from '../src/systems/Store';
 import { LeaderboardManager } from '../src/systems/Leaderboard';
 import { PlatformAdapter } from '../src/platform/PlatformAdapter';
+import { WeChatAdapter } from '../src/platform/WeChatAdapter';
 
 function createMockPlatform(): PlatformAdapter {
   const mem = new Map<string, string>();
@@ -57,6 +58,8 @@ function createMockPlatform(): PlatformAdapter {
     },
     showRewardedVideoAd: async () => true,
     shareInvite: async () => true,
+    copyToClipboard: async () => true,
+    getLaunchQuery: () => ({}),
     getFriendCloudStorage: async () => [
       { id: 'f1', nickname: '小橘子阿林', avatarColor: '#E86B4A', avatarChar: '林', clearedLevel: 2, totalStars: 6 },
       { id: 'f2', nickname: '草莓奶盖', avatarColor: '#E56B8B', avatarChar: '莓', clearedLevel: 5, totalStars: 14 },
@@ -300,4 +303,83 @@ test('AI actively advances and breaks deadlocks instead of passively turtling in
     assert.notEqual(cur.status, 'draw_repetition', `AI (${diff}) must not stall into repetition draw`);
   }
 });
+
+test('WeChat invite entry point registers share menus, passes room query, copies clipboard, and parses cold/warm launch invites', async () => {
+  const calls: { api: string; payload: unknown }[] = [];
+  let onShowHandler: ((res: { query?: Record<string, unknown> }) => void) | null = null;
+  let shareMenuRegistered = false;
+  let onShareCallback: (() => { title: string; imageUrl: string }) | null = null;
+
+  const mockWx = {
+    getWindowInfo: () => ({ pixelRatio: 2, windowWidth: 390, windowHeight: 844 }),
+    createCanvas: () => ({ width: 0, height: 0, getContext: () => null }),
+    showShareMenu: (opts: unknown) => {
+      shareMenuRegistered = true;
+      calls.push({ api: 'showShareMenu', payload: opts });
+    },
+    onShareAppMessage: (fn: () => { title: string; imageUrl: string }) => {
+      onShareCallback = fn;
+    },
+    onShareTimeline: () => {},
+    shareAppMessage: (payload: unknown) => {
+      calls.push({ api: 'shareAppMessage', payload });
+    },
+    setClipboardData: (opts: { data: string; success?: () => void }) => {
+      calls.push({ api: 'setClipboardData', payload: opts.data });
+      opts.success?.();
+    },
+    getLaunchOptionsSync: () => ({
+      query: { room: '8899', host: '棋圣老周', rule: 'timed90', starter: 'guest' },
+    }),
+    onShow: (fn: (res: { query?: Record<string, unknown> }) => void) => {
+      onShowHandler = fn;
+    },
+  };
+
+  (globalThis as unknown as { wx?: unknown }).wx = mockWx;
+  try {
+    const adapter = new WeChatAdapter();
+    assert.equal(shareMenuRegistered, true);
+    assert.ok(onShareCallback, 'must register wx.onShareAppMessage');
+    const passiveShare = (onShareCallback as () => { title: string; imageUrl: string })();
+    assert.equal(passiveShare.imageUrl, 'assets/share_cover.png');
+
+    // Outgoing room invite carries query payload + share cover image
+    const ok = await adapter.shareInvite('房间 #4321｜来和我组局', 'room=4321&host=测试&rule=classic');
+    assert.equal(ok, true);
+    const shareCall = calls.find((c) => c.api === 'shareAppMessage')?.payload as {
+      title: string;
+      imageUrl: string;
+      query: string;
+    };
+    assert.ok(shareCall, 'wx.shareAppMessage must be invoked');
+    assert.equal(shareCall.imageUrl, 'assets/share_cover.png');
+    assert.equal(shareCall.query, 'room=4321&host=测试&rule=classic');
+
+    // Clipboard copy works via wx.setClipboardData
+    const copied = await adapter.copyToClipboard('【蝴蝶棋 2.0 好友约战】房间号 #4321');
+    assert.equal(copied, true);
+    assert.equal(calls.find((c) => c.api === 'setClipboardData')?.payload, '【蝴蝶棋 2.0 好友约战】房间号 #4321');
+
+    // Cold launch invite query parsed from wx.getLaunchOptionsSync
+    const launchQ = adapter.getLaunchQuery();
+    assert.equal(launchQ.room, '8899');
+    assert.equal(launchQ.host, '棋圣老周');
+    assert.equal(launchQ.rule, 'timed90');
+
+    // Warm resume invite query parsed from wx.onShow
+    let receivedWarm: Record<string, string> | null = null;
+    adapter.onShowQuery((q) => {
+      receivedWarm = q;
+    });
+    assert.ok(onShowHandler, 'must subscribe to wx.onShow');
+    (onShowHandler as (res: { query?: Record<string, unknown> }) => void)({
+      query: { room: '7766', host: '阿杰爱下棋', rule: 'capture5' },
+    });
+    assert.deepEqual(receivedWarm, { room: '7766', host: '阿杰爱下棋', rule: 'capture5' });
+  } finally {
+    delete (globalThis as unknown as { wx?: unknown }).wx;
+  }
+});
+
 

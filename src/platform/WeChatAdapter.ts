@@ -147,20 +147,76 @@ export class WeChatAdapter implements PlatformAdapter {
     });
   }
 
-  shareInvite(title: string): Promise<boolean> {
+  shareInvite(title: string, query = ''): Promise<boolean> {
     return new Promise((resolve) => {
+      const payload = {
+        title: title || SHARE_TITLE_DEFAULT,
+        imageUrl: SHARE_IMAGE_URL,
+        query,
+      };
+      this.logApiCall('wx.shareAppMessage', `title="${payload.title}" query="${query}"`);
       if (typeof wx.shareAppMessage === 'function') {
         try {
-          wx.shareAppMessage({
-            title: title || SHARE_TITLE_DEFAULT,
-            imageUrl: SHARE_IMAGE_URL,
-          });
+          wx.shareAppMessage(payload);
         } catch {
           // ignore
         }
       }
       resolve(true);
     });
+  }
+
+  copyToClipboard(text: string): Promise<boolean> {
+    return new Promise((resolve) => {
+      if (typeof wx.setClipboardData === 'function') {
+        try {
+          wx.setClipboardData({
+            data: text,
+            success: () => resolve(true),
+            fail: () => resolve(false),
+          });
+          return;
+        } catch {
+          // ignore
+        }
+      }
+      resolve(false);
+    });
+  }
+
+  getLaunchQuery(): Record<string, string> {
+    const out: Record<string, string> = {};
+    if (typeof wx.getLaunchOptionsSync === 'function') {
+      try {
+        const opts = wx.getLaunchOptionsSync();
+        if (opts && opts.query && typeof opts.query === 'object') {
+          for (const [k, v] of Object.entries(opts.query)) {
+            if (v !== undefined && v !== null) out[k] = String(v);
+          }
+        }
+      } catch {
+        // ignore
+      }
+    }
+    return out;
+  }
+
+  onShowQuery(cb: (query: Record<string, string>) => void): void {
+    if (typeof wx.onShow === 'function') {
+      try {
+        wx.onShow((res: { query?: Record<string, unknown> }) => {
+          if (res && res.query && typeof res.query === 'object') {
+            const out: Record<string, string> = {};
+            for (const [k, v] of Object.entries(res.query)) {
+              if (v !== undefined && v !== null) out[k] = String(v);
+            }
+            if (Object.keys(out).length > 0) cb(out);
+          }
+        });
+      } catch {
+        // ignore
+      }
+    }
   }
 
   getFriendCloudStorage(): Promise<

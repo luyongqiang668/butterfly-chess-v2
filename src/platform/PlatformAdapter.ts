@@ -41,7 +41,10 @@ export interface PlatformAdapter {
   getStorage(key: string): string | null;
   setStorage(key: string, value: string): void;
   showRewardedVideoAd(scene: string): Promise<boolean>;
-  shareInvite(title: string): Promise<boolean>;
+  shareInvite(title: string, query?: string): Promise<boolean>;
+  copyToClipboard(text: string): Promise<boolean>;
+  getLaunchQuery(): Record<string, string>;
+  onShowQuery?(cb: (query: Record<string, string>) => void): void;
   getFriendCloudStorage(): Promise<FriendCloudEntry[]>;
   setUserCloudStorage(clearedLevel: number, totalStars: number): void;
   requestAnimationFrame(cb: (time: number) => void): number;

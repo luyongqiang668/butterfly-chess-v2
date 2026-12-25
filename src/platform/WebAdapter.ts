@@ -141,9 +141,62 @@ export class WebAdapter implements PlatformAdapter {
     return Promise.resolve(true);
   }
 
-  shareInvite(title: string): Promise<boolean> {
-    this.logApiCall('wx.shareAppMessage', `title="${title}" (微信好友分享模拟成功)`);
+  shareInvite(title: string, query = ''): Promise<boolean> {
+    let shareUrl = '';
+    if (query && typeof window !== 'undefined' && window.location && /^https?:$/.test(window.location.protocol)) {
+      shareUrl = `${window.location.origin}${window.location.pathname}?${query}`;
+    }
+    this.logApiCall(
+      'wx.shareAppMessage',
+      `title="${title}"${query ? ` query="${query}"` : ''}${shareUrl ? ` url="${shareUrl}"` : ''}`
+    );
+    if (shareUrl) {
+      void this.copyToClipboard(`${title}\n${shareUrl}`);
+    }
     return Promise.resolve(true);
+  }
+
+  async copyToClipboard(text: string): Promise<boolean> {
+    try {
+      if (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        await navigator.clipboard.writeText(text);
+        return true;
+      }
+    } catch {
+      // fall through to textarea fallback (mobile WeChat WebView)
+    }
+    try {
+      if (typeof document !== 'undefined') {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.setAttribute('readonly', 'true');
+        ta.style.position = 'fixed';
+        ta.style.left = '-9999px';
+        document.body.appendChild(ta);
+        ta.select();
+        const ok = document.execCommand('copy');
+        document.body.removeChild(ta);
+        return ok;
+      }
+    } catch {
+      // ignore
+    }
+    return false;
+  }
+
+  getLaunchQuery(): Record<string, string> {
+    const out: Record<string, string> = {};
+    if (typeof window !== 'undefined' && window.location && window.location.search) {
+      try {
+        const sp = new URLSearchParams(window.location.search);
+        sp.forEach((v, k) => {
+          out[k] = v;
+        });
+      } catch {
+        // ignore
+      }
+    }
+    return out;
   }
 
   getFriendCloudStorage(): Promise<

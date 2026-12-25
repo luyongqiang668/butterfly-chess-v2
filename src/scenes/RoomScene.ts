@@ -61,13 +61,66 @@ export class RoomScene implements Scene {
     this.ctx = ctx;
   }
 
+  private buildInviteQuery(): string {
+    const host = encodeURIComponent(this.ctx.store.profile.nickname.slice(0, 12));
+    return `room=${encodeURIComponent(this.roomCode)}&host=${host}&rule=${this.rulePreset}&starter=${this.starterChoice}&theme=${this.ctx.store.profile.selectedTheme}`;
+  }
+
+  private syncCurrentRoomToCloud(): void {
+    this.ctx.apiClient.syncRoomCreate({
+      roomCode: this.roomCode,
+      hostName: this.ctx.store.profile.nickname,
+      rulePreset: this.rulePreset,
+      starterChoice: this.starterChoice,
+      themeId: this.ctx.store.profile.selectedTheme,
+    });
+  }
+
   onEnter(params?: unknown): void {
     this.ctx.leaderboard.refreshFriends();
-    const p = params as { mode?: 'wechat' | 'local2p'; preInviteName?: string } | undefined;
+    const p = params as
+      | {
+          mode?: 'wechat' | 'local2p';
+          preInviteName?: string;
+          joinRoomCode?: string;
+          hostName?: string;
+          rulePreset?: RoomRulePreset;
+          starterChoice?: 'host' | 'guest' | 'random';
+        }
+      | undefined;
+
     if (p?.mode) {
       this.roomMode = p.mode;
     }
+    if (p?.rulePreset === 'classic' || p?.rulePreset === 'timed90' || p?.rulePreset === 'capture5') {
+      this.rulePreset = p.rulePreset;
+    }
+    if (p?.starterChoice === 'host' || p?.starterChoice === 'guest' || p?.starterChoice === 'random') {
+      this.starterChoice = p.starterChoice;
+    }
+
     this.pendingInvite = null;
+
+    if (p?.joinRoomCode) {
+      this.roomMode = 'wechat';
+      this.roomCode = p.joinRoomCode.slice(0, 8);
+      const hostName = (p.hostName || '微信好友').slice(0, 14);
+      this.guest = {
+        id: `invite_host_${this.roomCode}`,
+        nickname: hostName,
+        avatarChar: hostName.slice(0, 1) || '友',
+        avatarColor: '#07C160',
+        subtitle: `房主邀请 · 房#${this.roomCode}`,
+      };
+      this.ctx.apiClient.syncRoomJoin(this.roomCode, {
+        id: this.ctx.apiClient.getPlayerId() || `guest_${Date.now()}`,
+        nickname: this.ctx.store.profile.nickname,
+      });
+      this.ctx.audio.playRoomJoin();
+      this.ctx.showToast(`已通过微信邀请加入 ${hostName} 的房间 #${this.roomCode}！`);
+      return;
+    }
+
     if (this.roomMode === 'local2p') {
       this.seatLocalPartner();
     } else if (p?.preInviteName) {
@@ -79,13 +132,7 @@ export class RoomScene implements Scene {
         subtitle: '微信好友 · 已准备',
       };
     }
-    this.ctx.apiClient.syncRoomCreate({
-      roomCode: this.roomCode,
-      hostName: this.ctx.store.profile.nickname,
-      rulePreset: this.rulePreset,
-      starterChoice: this.starterChoice,
-      themeId: this.ctx.store.profile.selectedTheme,
-    });
+    this.syncCurrentRoomToCloud();
   }
 
   private seatLocalPartner(): void {
@@ -117,10 +164,42 @@ export class RoomScene implements Scene {
     this.guest = null;
     this.pendingInvite = { friend: fr, remainingSec: 0.9 };
     this.ctx.platform
-      .shareInvite(`房间 #${this.roomCode}｜来《蝴蝶棋 2.0》和我组局切磋一把！`)
+      .shareInvite(
+        `房间 #${this.roomCode}｜来《蝴蝶棋 2.0》和我组局切磋一把！`,
+        this.buildInviteQuery()
+      )
       .then(() => {
-        this.ctx.showToast(`已向 ${fr.nickname} 发送微信约战卡片`);
+        this.ctx.showToast(`已向 ${fr.nickname} 发送微信约战卡片（房#${this.roomCode}）`);
       });
+  }
+
+  private triggerDirectWeChatInvite(): void {
+    this.ctx.audio.playTap();
+    this.roomMode = 'wechat';
+    const title = `房间 #${this.roomCode}｜来《蝴蝶棋 2.0》和我一起组局对战！`;
+    const query = this.buildInviteQuery();
+    this.syncCurrentRoomToCloud();
+
+    if (this.ctx.platform.name === 'wechat') {
+      this.ctx.platform.shareInvite(title, query).then(() => {
+        this.ctx.showToast(`已拉起微信好友邀请卡（房#${this.roomCode}）`);
+      });
+      return;
+    }
+
+    // On Web H5 preview: copy real shareable invite URL AND allow quick friend join preview
+    this.ctx.platform.shareInvite(title, query).then(() => {
+      const friends = this.getQuickFriends();
+      if (friends.length > 0 && !this.guest) {
+        this.pendingInvite = {
+          friend: friends[Math.floor(Math.random() * Math.min(3, friends.length))],
+          remainingSec: 0.9,
+        };
+        this.ctx.showToast(`已复制房间 #${this.roomCode} 邀请链接，正在等待好友入座…`);
+      } else {
+        this.ctx.showToast(`已复制房间 #${this.roomCode} 微信邀请链接，快发给好友！`);
+      }
+    });
   }
 
   private copyRoomInviteText(): void {
@@ -130,12 +209,22 @@ export class RoomScene implements Scene {
         : this.rulePreset === 'timed90'
           ? '90秒限时竞速'
           : '先吃 5 子速战';
-    const text = `【蝴蝶棋 2.0 好友约战】房间号 #${this.roomCode}（${ruleLabel}），快来一起下棋！`;
-    if (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
-      navigator.clipboard.writeText(text).catch(() => {});
+    let urlSuffix = '';
+    if (
+      this.ctx.platform.name === 'web' &&
+      typeof window !== 'undefined' &&
+      window.location &&
+      /^https?:$/.test(window.location.protocol)
+    ) {
+      urlSuffix = `\n点击直接进房：${window.location.origin}${window.location.pathname}?${this.buildInviteQuery()}`;
     }
+    const text = `【蝴蝶棋 2.0 好友约战】房间号 #${this.roomCode}（${ruleLabel}），快来一起下棋！${urlSuffix}`;
     this.ctx.audio.playTap();
-    this.ctx.showToast(`已复制房间口令 #${this.roomCode}`);
+    this.ctx.platform.copyToClipboard(text).then((ok) => {
+      this.ctx.showToast(
+        ok ? `已复制房间口令 #${this.roomCode}，可直接粘贴发微信好友` : `房间号 #${this.roomCode}（请手动复制分享）`
+      );
+    });
   }
 
   private launchMatch(): void {
@@ -474,15 +563,7 @@ export class RoomScene implements Scene {
         id: 'room_empty_seat_invite',
         rect: { x: rightSeatX, y: seatY, w: seatW, h: seatH },
         onTap: () => {
-          const friends = this.getQuickFriends();
-          if (friends.length > 0) {
-            this.sendInviteToFriend(friends[0]);
-          } else {
-            this.ctx.audio.playTap();
-            this.ctx.platform
-              .shareInvite(`房间 #${this.roomCode}｜来《蝴蝶棋 2.0》和我组局对战！`)
-              .then(() => this.ctx.showToast('已拉起微信好友邀请卡片！'));
-          }
+          this.triggerDirectWeChatInvite();
         },
       });
     }
@@ -626,6 +707,7 @@ export class RoomScene implements Scene {
         onTap: () => {
           this.ctx.audio.playTap();
           this.rulePreset = opt.id;
+          this.syncCurrentRoomToCloud();
         },
       });
     });
@@ -655,6 +737,7 @@ export class RoomScene implements Scene {
         onTap: () => {
           this.ctx.audio.playTap();
           this.starterChoice = opt.id;
+          this.syncCurrentRoomToCloud();
         },
       });
     });
@@ -685,6 +768,7 @@ export class RoomScene implements Scene {
           if (unlocked) {
             this.ctx.store.selectTheme(th.id);
             this.ctx.audio.setSceneContext(th.id, 'room');
+            this.syncCurrentRoomToCloud();
             this.ctx.showToast(`房间棋盘与配乐已切换为【${th.name}】`);
           } else {
             this.ctx.navigate('shop');
@@ -767,15 +851,7 @@ export class RoomScene implements Scene {
         if (canStart) {
           this.launchMatch();
         } else {
-          const friends = this.getQuickFriends();
-          if (friends.length > 0) {
-            this.sendInviteToFriend(friends[Math.floor(Math.random() * Math.min(3, friends.length))]);
-          } else {
-            this.ctx.audio.playTap();
-            this.ctx.platform
-              .shareInvite(`房间 #${this.roomCode}｜来《蝴蝶棋 2.0》和我一起组局！`)
-              .then(() => this.ctx.showToast('已拉起微信好友分享！'));
-          }
+          this.triggerDirectWeChatInvite();
         }
       },
     });
@@ -813,6 +889,9 @@ export class RoomScene implements Scene {
       onTap: () => {
         this.ctx.audio.playTap();
         this.roomCode = generateRoomCode();
+        this.pendingInvite = null;
+        if (this.roomMode === 'wechat') this.guest = null;
+        this.syncCurrentRoomToCloud();
         this.ctx.showToast(`已切换新房间号 #${this.roomCode}`);
       },
     });

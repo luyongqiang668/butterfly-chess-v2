@@ -131,16 +131,45 @@ export class ButterflyChessApp {
     });
   }
 
+  private handleInviteQuery(query: Record<string, string>): boolean {
+    const room = (query.room || '').trim();
+    if (!room || !/^[A-Za-z0-9_-]{3,12}$/.test(room)) return false;
+    const rule =
+      query.rule === 'classic' || query.rule === 'timed90' || query.rule === 'capture5'
+        ? query.rule
+        : undefined;
+    const starter =
+      query.starter === 'host' || query.starter === 'guest' || query.starter === 'random'
+        ? query.starter
+        : undefined;
+    this.scenes.navigate('room', {
+      mode: 'wechat',
+      joinRoomCode: room,
+      hostName: query.host ? query.host.slice(0, 14) : '微信好友',
+      rulePreset: rule,
+      starterChoice: starter,
+    });
+    return true;
+  }
+
   start(): void {
     this.leaderboard.refreshFriends();
     void this.apiClient.init(this.store, this.adManager, () => this.onConfigSync?.());
+    this.platform.onShowQuery?.((query) => {
+      if (this.ready) {
+        this.handleInviteQuery(query);
+      }
+    });
     this.assets
       .preloadAll((done, total) => {
         this.loadProgress = done / Math.max(1, total);
       })
       .then(() => {
         this.ready = true;
-        this.scenes.navigate('lobby');
+        const launchQuery = this.platform.getLaunchQuery();
+        if (!this.handleInviteQuery(launchQuery)) {
+          this.scenes.navigate('lobby');
+        }
       });
 
     const tick = (nowMs: number) => {
